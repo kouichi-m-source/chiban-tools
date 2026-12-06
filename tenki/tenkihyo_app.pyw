@@ -465,6 +465,9 @@ class App(tk.Tk):
         idle = lambda: not self._working
         DropButton(acts, "読み取る", [("資料を追加して読み取る…", self.pick_files),
                                   ("フォルダごと追加して読み取る…", self.pick_dir)], idle).pack(side="left")
+        RoundButton(acts, "開く", lambda: None if self._working else self.file_open()).pack(side="left", padx=(6, 0))
+        DropButton(acts, "保存", [("上書き保存  (Ctrl+S)", self.file_save),
+                                ("名前を付けて保存…", self.file_save_as)], idle).pack(side="left", padx=(6, 0))
         DropButton(acts, "AI相談", [("AI相談セットを出力", self.make_sets),
                                   ("AIの回答を取り込む…", self.import_answer)], idle).pack(side="left", padx=6)
         RoundButton(acts, "転記表Excel出力", self.export).pack(side="left")
