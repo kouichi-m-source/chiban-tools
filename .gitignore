@@ -1,0 +1,44 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+data/
+tenki/engines/*
+!tenki/engines/.keep
+*.log
+.env
+.DS_Store
+Thumbs.db
+
+# ビルドの生成物
+dist/
+dist-installer/
+build/
+out/
+*.spec
+
+# ===== 実データは絶対にコミットしない =====
+# 登記簿の画像・地番・所有者名・転記表が入る。公開リポジトリなので、実データはここに置かない
+*.chiban
+*.tenkihyo
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+*.json
+*.pdf
+# 画像(登記簿のスキャンや画面写真)。アプリ用のアイコン・ヘルプ画像(assets/ の下)だけ除外を外す
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.bmp
+*.gif
+*.webp
+*.heic
+*.png
+!**/assets/**
+# 様式テンプレート(空の様式)と、架空データの見本だけは管理する
+!tenki/templates/*.xlsx
+!shared/sample/sample-dummy.xlsx
+!shared/sample/sample-dummy.json
