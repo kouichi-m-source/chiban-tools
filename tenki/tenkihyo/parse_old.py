@@ -16,6 +16,11 @@ STRICT_CO = re.compile(r"(株式会社|有限会社|合名会社|合資会社|�
 CO_RE = re.compile(r"(会社|組合|銀行|公社|公団|協会|市|県|府|省|庁|株式|有限)")
 
 
+def want(fk: str, kind: str, auto_cond) -> bool:
+    """利用者が原因を指定した範囲(fk)ならその指定どおり、指定がなければ中身からの自動判定。"""
+    return (fk == kind) if fk else bool(auto_cond)
+
+
 def _merge_lines(page: Page) -> List[Line]:
     """Lite と古典籍の結果を、重なりが大きければ信頼度の高い方だけにまとめる。"""
     out: List[Line] = []
@@ -267,30 +272,39 @@ def parse_old_pages(pages: List[Page], number: str) -> List[Row]:
             cells = page_cells(pg, lines)
         except Exception:
             cells = []
-        units = []          # (行の集まり, 範囲, 区分, 順位, 領域)
+        units = []          # (行の集まり, 範囲, 区分, 順位, 領域, 原因の指定)
         seq = {}
-        for box, sct, n, reg, ink in cells:
-            bl = [l for l in lines if box[0] <= (l.x0 + l.x1) / 2 < box[2] and box[1] <= (l.y0 + l.y1) / 2 < box[3]]
-            if bl:
-                seq[sct] = seq.get(sct, 0) + 1               # 文字のあるマスだけ数える(読む順)
-                units.append((bl, tuple(box), sct, seq[sct], reg))
-        if len(units) < 3:                      # マスが見つからない・少なすぎる: 従来どおり横罫線の帯で区切る
-            units = []
-            for (y0, y1) in _bands(pg, lines):
-                bl = [l for l in lines if y0 <= (l.y0 + l.y1) / 2 < y1]
+        if pg.cells is not None:                # 利用者が切り分けを直したページ: その範囲をそのまま使う
+            for i, c in enumerate(pg.cells, 1):
+                box = tuple(int(v) for v in c["box"])
+                bl = [l for l in lines if box[0] <= (l.x0 + l.x1) / 2 < box[2] and box[1] <= (l.y0 + l.y1) / 2 < box[3]]
                 if bl:
-                    box = (min(l.x0 for l in bl) - 60, max(y0, min(l.y0 for l in bl) - 30),
-                           max(l.x1 for l in bl) + 60, min(y1 if y1 < 10 ** 6 else 10 ** 9, max(l.y1 for l in bl) + 30))
-                    units.append((bl, box, "", 0, ""))
-        for bl, box, sct, order_no, reg in units:
+                    units.append((bl, box, "", i, "", c.get("kind", "")))
+        else:
+            for box, sct, n, reg, ink in cells:
+                bl = [l for l in lines if box[0] <= (l.x0 + l.x1) / 2 < box[2] and box[1] <= (l.y0 + l.y1) / 2 < box[3]]
+                if bl:
+                    seq[sct] = seq.get(sct, 0) + 1               # 文字のあるマスだけ数える(読む順)
+                    units.append((bl, tuple(box), sct, seq[sct], reg, ""))
+            if len(units) < 3:                      # マスが見つからない・少なすぎる: 従来どおり横罫線の帯で区切る
+                units = []
+                for (y0, y1) in _bands(pg, lines):
+                    bl = [l for l in lines if y0 <= (l.y0 + l.y1) / 2 < y1]
+                    if bl:
+                        box = (min(l.x0 for l in bl) - 60, max(y0, min(l.y0 for l in bl) - 30),
+                               max(l.x1 for l in bl) + 60, min(y1 if y1 < 10 ** 6 else 10 ** 9, max(l.y1 for l in bl) + 30))
+                        units.append((bl, box, "", 0, "", ""))
+        for bl, box, sct, order_no, reg, fk in units:
             t = to_new_chars("".join(norm(l.text) for l in bl))
             r = None
             prefer = "genin"
+            if fk == "対象外":
+                continue                        # 利用者が転記しない範囲に指定した
             if sct in (SEC_OTSU, SEC_OTHER):
                 continue                        # 乙・丙・丁・戊区(所有権以外)は転記しない
             if "法務省令" in t and "移記" in t:        # 様式変更に伴う移記の記載は転記しない
                 continue
-            if "分筆" in t:
+            if want(fk, "分筆", "分筆" in t):
                 head = t.split("分筆")[0]
                 ps = [p for p, _ in find_parcels(head)]
                 r = Row(conf="低")
@@ -300,20 +314,22 @@ def parse_old_pages(pages: List[Page], number: str) -> List[Row]:
                     r.meta["split_targets"] = ps
                 else:
                     r.flags.append("分筆の地番を読み取れない")
-            elif "合筆" in t:
+            elif want(fk, "合筆", "合筆" in t):
                 ps = [p for p, _ in find_parcels(t.split("合筆")[0])]
                 r = Row(merge=(SEP.join(ps) + "を") if ps else "", conf="低", meta={"merge_in": ps})
                 if not ps:
                     r.flags.append("合筆の地番を読み取れない")
-            elif "換地" in t:
+            elif want(fk, "換地処分", "換地" in t):
                 r = Row(kanchi=t[:40], conf="低")
-            elif "地目" in t and re.search(CH_RE, t):
-                r = Row(chimoku=re.findall(CH_RE, t.split("地目")[-1] or t)[-1:] and
-                        re.findall(CH_RE, t.split("地目")[-1])[-1] if re.findall(CH_RE, t.split("地目")[-1])
-                        else re.findall(CH_RE, t)[-1], conf="低")
-            elif (re.search(r"所有権(移転|保存)|所有者|買収|売買|相続", t)
-                  or (sct == SEC_KOU and any(STRICT_CO.search(norm(l.text)) for l in bl))) \
-                    and (not is_dai or sct == SEC_KOU or reg == "所有権"):
+            elif want(fk, "地目変更", "地目" in t and re.search(CH_RE, t)):
+                m = re.findall(CH_RE, t.split("地目")[-1]) or re.findall(CH_RE, t)
+                r = Row(chimoku=m[-1] if m else "", conf="低")
+                if not m:
+                    r.flags.append("地目を読み取れない")
+            elif want(fk, "所有権移転",
+                      (re.search(r"所有権(移転|保存)|所有者|買収|売買|相続", t)
+                       or (sct == SEC_KOU and any(STRICT_CO.search(norm(l.text)) for l in bl)))
+                      and (not is_dai or sct == SEC_KOU or reg == "所有権")):
                 prefer = "uketsuke"
                 nm = ""
                 for rx in (STRICT_CO, CO_RE):          # まず会社名・団体名らしい行、なければ広く
@@ -326,7 +342,9 @@ def parse_old_pages(pages: List[Page], number: str) -> List[Row]:
                 r = Row(owner=nm, conf="低")
                 if not nm:
                     r.flags.append("所有者名を読み取れない(手書きの可能性)")
-            elif is_dai and (sct == SEC_KOU or reg in ("所有権", "")) and any(STRICT_CO.search(norm(l.text)) for l in bl):
+            elif fk == "表示変更":
+                r = Row(hyoji=t[:40], conf="低")
+            elif not fk and is_dai and (sct == SEC_KOU or reg in ("所有権", "")) and any(STRICT_CO.search(norm(l.text)) for l in bl):
                 prefer = "uketsuke"
                 nm = next(clean_name(norm(l.text))[:30] for l in bl if STRICT_CO.search(norm(l.text)))
                 r = Row(owner=nm, conf="低", note="台帳の所有者欄の候補")
@@ -337,6 +355,8 @@ def parse_old_pages(pages: List[Page], number: str) -> List[Row]:
                 r.note = (r.note + " " if r.note else "") + "ほかの日付: " + others
             if not r.date:
                 r.flags.append("日付を読み取れない")
+            if fk:
+                r.meta["region_kind"] = fk
             r.source = f"{pg.doc_type} {pg.pid}"
             r.page = pg.pid
             r.box = tuple(int(v) for v in box)
@@ -367,10 +387,14 @@ def doubt_spots(pages: List[Page]):
         lines = [l for l in (pg.lines + pg.lines_koten)]
         good = [l for l in lines if l.conf >= 0.6]
         cells = []
-        try:
-            cells = [c for c in page_cells(pg, _merge_lines(pg)) if c[1] not in (SEC_OTSU, SEC_OTHER)]
-        except Exception:
-            cells = []
+        if pg.cells is not None:              # 利用者が直した切り分け
+            cells = [(tuple(c["box"]), "", i, "", 1.0) for i, c in enumerate(pg.cells, 1)
+                     if c.get("kind") != "対象外"]
+        else:
+            try:
+                cells = [c for c in page_cells(pg, _merge_lines(pg)) if c[1] not in (SEC_OTSU, SEC_OTHER)]
+            except Exception:
+                cells = []
         if (pg.doc_type == DOC_DAICHO or len(good) < 8) and len(cells) >= 3:
             # マスごとに切り出す(手書きなどで機械が読めないマスだけ。文字の量=黒い部分の割合が少ないマスは除く)
             cnt = 0

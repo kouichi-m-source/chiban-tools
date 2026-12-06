@@ -13,6 +13,8 @@ DOC_KYUU = "旧登記簿"
 DOC_DAICHO = "土地台帳"
 DOC_OTHER = "不明"
 DOC_TYPES = [DOC_GENBO, DOC_KYUU, DOC_DAICHO, DOC_OTHER]
+# 切り分けした範囲の「原因」(転記表のどの欄になるか)。空=中身から自動判定
+CELL_KINDS = ["分筆", "合筆", "地目変更", "換地処分", "所有権移転", "表示変更", "対象外"]
 
 
 @dataclass
@@ -44,6 +46,8 @@ class Page:
     lines: List[Line] = field(default_factory=list)
     lines_koten: List[Line] = field(default_factory=list)
     note: str = ""
+    # 利用者が直した切り分け [{"box": [x0,y0,x1,y1], "kind": 原因(空=自動判定)}]。None=自動の切り分けを使う
+    cells: Optional[List[dict]] = None
 
 
 @dataclass

@@ -366,6 +366,60 @@ def part_shots(app, img, boxes):
     grab(app, "dictionary", window_area(dw), [
         (1, rect(find(dw, "選んだ項目を修正…")), "t"), (2, rect(find(dw, "選んだ項目を削除")), "t")])
     dw.destroy()
+    review_shot(app, top, new_toplevels)
+
+
+def review_shot(app, top, new_toplevels):
+    """OCR確認画面。架空の旧登記簿のページを一時的に足して撮る(撮影後に外す)。"""
+    from tkinter import ttk
+    from tenkihyo.model import DOC_KYUU, Line, Page
+    W, H = 1300, 1500
+    path = str(app.pj.work / "pages" / "p0099_review.png")
+    im = Image.new("RGB", (W, H), "#FBF9F0")
+    d = ImageDraw.Draw(im)
+    xs, ys = (80, 640, 1200), (120, 700, 1380)
+    for x in xs:
+        d.line((x, ys[0], x, ys[-1]), fill="#333", width=3)
+    for y in ys:
+        d.line((xs[0], y, xs[-1], y), fill="#333", width=3)
+    d.text((820, 60), "土地登記簿  甲区", font=font(30), fill="#222")
+    cells = [  # (x, y, 文字)  右の列から
+        (680, 160, ["昭和45年11月13日", "所有権移転", "所有者 サンプル株式会社"]),
+        (680, 740, ["昭和57年7月19日", "所有権移転", "所有者 見本商事株式会社"]),
+        (120, 160, ["昭和60年1月5日", "地目変更", "宅地を畑に変更"]),
+        (120, 740, ["平成3年6月1日", "所有者名称変更", "見本興業株式会社"]),
+    ]
+    lines = []
+    for x, y, ts in cells:
+        for i, t in enumerate(ts):
+            f = font(26)
+            w = int(d.textlength(t, font=f))
+            d.text((x, y + i * 50), t, font=f, fill="#222")
+            lines.append(Line(t, 0.93, x, y + i * 50, x + w, y + i * 50 + 32))
+    im.save(path)
+    pg = Page(pid="p0099", file="サンプル旧登記簿.pdf", index=1, image=path, doc_type=DOC_KYUU,
+              section="甲区", parcel="123-4", lines=lines)
+    app.pj.pages.append(pg)
+    app.open_review()
+    pump(app)
+    w = app._review
+    w.geometry("1380x900+20+20")
+    w.tree.selection_set("p0099")
+    pump(app)
+    w.regions = [{"box": [640, 120, 1200, 700], "kind": ""}, {"box": [640, 700, 1200, 1380], "kind": ""},
+                 {"box": [80, 120, 640, 700], "kind": "地目変更"}, {"box": [80, 700, 640, 1380], "kind": "対象外"}]
+    w._commit()
+    w.sel = 0
+    w.tv.selection_set("0")
+    w.kind.set("自動")
+    w.lift()
+    pump(app, 0.8)
+    grab(app, "review", window_area(w), [
+        (1, rect(w.tv), "tr"), (2, rect(w.kind), "t"), (3, rect(w.btn_add), "t"),
+        (4, rect(find(w, "選んだ範囲を読み直す")), "tl"), (5, rect(find(w, "転記表に反映")), "tr"),
+        (6, rect(w.cv), "tr")])
+    w.destroy()
+    app.pj.pages.remove(pg)
 
 
 # ------------------------------------------------------------------ 注釈と図
