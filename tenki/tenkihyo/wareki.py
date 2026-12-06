@@ -77,6 +77,28 @@ def kan_text_to_arabic(s: str) -> str:
     return re.sub(_NUM, lambda m: str(kan2int(m.group(0)) if kan2int(m.group(0)) is not None else m.group(0)), s)
 
 
+_OLD_ONLY = "壱壹弐貳貮参參弌弍弎肆伍陸漆捌玖拾廿卄卅丗"
+_COUNTER = "番地|番|号|筆|丁目|街区|区画|画地|年|月|日|坪|歩|畝|町|反|条|㎡|m"
+_OLD_RUN = re.compile("[" + NUM_CLASS + "]+(?=" + _COUNTER + ")")
+
+
+def old_numerals_to_arabic(text: str) -> str:
+    """表に入れる文字の、旧字の数字(壱弐参・弌弍弎・拾・廿など)を算用数字にする。
+    数字の字が続き、そのあとに番・号・筆・丁目・年月日・坪などの単位が付く場合だけ直す
+    (氏名・地名の「陸奥」「漆原」「伍堂」などは、単位が付かないので変えない)。
+    「一」「二」だけの並びは対象外(旧字を1字以上含むものだけ)。"""
+    if not text:
+        return text
+
+    def rep(m):
+        run = m.group(0)
+        if not any(c in _OLD_ONLY for c in run):
+            return run
+        v = kan2int(run)
+        return str(v) if v is not None else run
+    return _OLD_RUN.sub(rep, text)
+
+
 _DATE_RE = re.compile(
     r"(明治|大正|昭和|平成|令和)(元|" + _NUM + r")年(?:(" + _NUM + r")月)?(?:(" + _NUM + r")日)?"
 )
