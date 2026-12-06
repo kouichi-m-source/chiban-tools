@@ -35,8 +35,8 @@
 ## exe版・.chiban ファイル
 
 - 保存ファイルの拡張子は `.chiban`(zip形式の1ファイル。`bundle.json` と、転記表アプリが入れるページ画像。JSONだけの旧形式も読み込めます)。仕様は [shared/docs/chiban-format.md](../shared/docs/chiban-format.md)。
-- `app/hensen_app.py`: pywebview で `index.html` を専用ウィンドウに表示する exe 版の本体(上書き保存・名前を付けて保存・ダブルクリック起動)。
-- インストーラーは、リポジトリ直下の `installer/` で、転記表作成アプリと1本にまとめて作ります(準備中)。
+- `app/hensen_app.py`: pywebview で `index.html` を専用ウィンドウに表示する本体(上書き保存・名前を付けて保存・ダブルクリック起動)。
+- インストーラーは、リポジトリ直下の `installer/` で、転記表作成アプリと1本にまとめて作ります。Python を同梱し、pywebview で `app/hensen_app.py` を動かします(以前の exe 版はやめました)。表示には Microsoft Edge WebView2 ランタイムが必要です。
 - `assets/`: アイコン(`hensen-app.ico` = アプリ)。.chiban ファイルのアイコンは `../shared/assets/chiban-file.ico`。
 
 ## 使い方の画像を作り直す

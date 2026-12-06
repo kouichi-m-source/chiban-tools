@@ -7,7 +7,20 @@ from dataclasses import dataclass, asdict, field
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = APP_DIR / "data"
+
+
+def _data_dir() -> Path:
+    """辞書・設定・作業用フォルダの場所。
+    インストーラーで入れた場合(アプリのフォルダに installed.txt がある)は、インストール先の外の
+    %LOCALAPPDATA%\\ChibanTools\\tenki-data。アンインストールや入れ直しでも消えない。
+    ソースから動かす場合は、従来どおりアプリのフォルダの data。"""
+    if (APP_DIR / "installed.txt").exists():
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "ChibanTools" / "tenki-data"
+    return APP_DIR / "data"
+
+
+DATA_DIR = _data_dir()
 
 
 @dataclass
@@ -34,6 +47,11 @@ class Settings:
                     setattr(s, k, v)
         except Exception:
             pass
+        # 入れ直しや移動で、保存してあった場所が無くなっていたら、既定に戻す
+        if not Path(s.engines_dir).exists():
+            s.engines_dir = cls.engines_dir
+        if s.engine_python and not Path(s.engine_python).exists():
+            s.engine_python = ""
         return s
 
     def save(self) -> None:
