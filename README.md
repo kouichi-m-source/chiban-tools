@@ -7,10 +7,22 @@
 | `tenki/` | 転記表作成アプリ(Python / tkinter)。登記簿・旧登記簿・土地台帳のPDF/画像を読み取り、転記表Excelにまとめる |
 | `hensen/` | 地番変遷図作成アプリ(HTML + pywebview)。転記表から変遷図を作り、印刷・PDF保存する |
 | `shared/` | `.chiban` ファイルの仕様書、ファイルのアイコン、架空データの見本 |
-| `installer/` | 2つのアプリを1本で入れるインストーラー(準備中) |
+| `installer/` | 2つのアプリを1本で入れるインストーラー(Python を1組同梱して共用) |
 
 各フォルダの README に、そのアプリの使い方があります。LICENSE は `tenki/` `hensen/` `shared/` のそれぞれにあり、対象を先頭に書いています。他者の部品の表記は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
 
 ## 実データを入れないこと
 
 登記簿の画像、地番、所有者名、それらを含む転記表・`.chiban` ファイルは、このリポジトリに入れません(`.gitignore` で除外しています)。見本は `shared/sample/` の架空データだけです。
+
+## インストール(Windows)
+
+GitHub の **Releases** から `ChibanToolsSetup.exe` をダウンロードして実行します(Releases は、`v1.0.0` のようなタグを付けたときに作られます)。ユーザーのフォルダに入り、管理者権限は要りません。Python のインストールも不要です。
+
+- 地番変遷図作成アプリの表示には、Microsoft Edge WebView2 ランタイムが必要です。Windows 11 には最初から入っています。
+- 転記表作成アプリの辞書と設定は、アプリの外の `%LOCALAPPDATA%\ChibanTools\tenki-data` に保存します。アンインストールしても消えません。
+- 以前の別々のインストーラーで入れた版は、先にアンインストールしてください。以前の辞書は、新しい版を入れるときに自動で引き継ぎます。
+
+## 開発者向け
+
+Actions の「build-installer」を手動で実行すると、インストーラーを作り、入れて・消せることまで確かめます。`v*` のタグを push すると、Releases にインストーラーを添付します。変更の提案(PR)でも、自動で実行します。

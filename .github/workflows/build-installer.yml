@@ -1,0 +1,150 @@
+name: build-installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  # 変更の提案(PR)のたびに、インストーラーが作れて、入れて・消せることを確かめる
+  pull_request:
+    branches: [main]
+    paths:
+      - "tenki/**"
+      - "hensen/**"
+      - "shared/**"
+      - "installer/**"
+      - "THIRD_PARTY_NOTICES.md"
+      - ".github/workflows/build-installer.yml"
+
+# 既定の権限は「読み取りのみ」。書き込み権限は、インストーラーを Releases に添付する release ジョブだけに与える。
+# (ビルド側で入れるライブラリが、リポジトリやリリースを書き換えられないようにするため)
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # 2つのアプリのライブラリを、同じ Python に入れる(この Python を、そのままインストーラーに同梱する)
+      - name: Install packages
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r tenki/requirements.txt -r hensen/app/requirements.txt
+
+      # エンジンは動作確認した版に固定(ビルドのたびに中身が変わらないように)。更新するときは比較してから番号を変える。
+      - name: Get OCR engines (NDL, CC BY 4.0)
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch 2.0.0 https://github.com/ndl-lab/ndlocr-lite.git tenki/engines/ndlocr-lite
+          git clone --depth 1 --branch 1.4.3 https://github.com/ndl-lab/ndlkotenocr-lite.git tenki/engines/ndlkotenocr-lite
+
+      - name: Smoke test (apps and OCR engine)
+        shell: pwsh
+        run: |
+          python -c "import tkinter, PIL, pypdfium2, openpyxl, cv2, onnxruntime, yaml, lxml; print('imports ok')"
+          python -c "import sys; sys.path.insert(0,'tenki'); import tenkihyo.project; print('tenki ok')"
+          python -c "import sys; sys.path.insert(0,'hensen/app'); import hensen_app, webview; print('hensen ok')"
+          New-Item -ItemType Directory -Force smoke_in, smoke_out | Out-Null
+          python -c "from PIL import Image, ImageDraw; im=Image.new('RGB',(900,300),'white'); d=ImageDraw.Draw(im); d.text((20,20),'123-4 test',fill='black'); im.save('smoke_in/a.png')"
+          Push-Location tenki/engines/ndlocr-lite/src
+          python ocr.py --sourcedir ../../../../smoke_in --output ../../../../smoke_out
+          Pop-Location
+          if (-not (Test-Path smoke_out/a.json)) { throw "OCR engine produced no output" }
+
+      - name: Assemble app folder
+        shell: pwsh
+        run: |
+          $dst = "dist/ChibanTools"
+          New-Item -ItemType Directory -Force "$dst/tenki", "$dst/hensen/app", "$dst/hensen/assets" | Out-Null
+          # 転記表作成アプリ
+          Copy-Item tenki/tenkihyo_app.pyw, tenki/requirements.txt, tenki/README.md, tenki/LICENSE "$dst/tenki"
+          Copy-Item -Recurse tenki/tenkihyo, tenki/templates, tenki/assets, tenki/engines "$dst/tenki"
+          Get-ChildItem "$dst/tenki/engines" -Recurse -Directory -Filter .git -Force | Remove-Item -Recurse -Force
+          # 地番変遷図作成アプリ
+          Copy-Item hensen/index.html, hensen/README.md, hensen/LICENSE "$dst/hensen"
+          Copy-Item hensen/app/hensen_app.py, hensen/app/requirements.txt "$dst/hensen/app"
+          Copy-Item hensen/assets/hensen-app.ico "$dst/hensen/assets"
+          # 共通(仕様書・アイコン・見本)
+          Copy-Item -Recurse shared "$dst/shared"
+          Copy-Item THIRD_PARTY_NOTICES.md "$dst"
+          # 2つのアプリで共用する Python
+          $py = Split-Path (Get-Command python).Source
+          Copy-Item -Recurse $py "$dst/python"
+          Get-ChildItem "$dst/python" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+          Remove-Item -Recurse -Force "$dst/python/Lib/test" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$dst/python/Lib/idlelib" -ErrorAction SilentlyContinue
+          # Visual C++ のランタイム(OCRの部品などが使う)。入っていないPCでも動くように、Python の隣に置く
+          foreach ($n in "vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll","concrt140.dll") {
+            $f = Join-Path $env:SystemRoot "System32/$n"
+            if (Test-Path $f) { Copy-Item $f "$dst/python" -Force; Write-Host "bundled $n" }
+          }
+          @"
+          This app bundles the following third-party software.
+          - NDLOCR-Lite (https://github.com/ndl-lab/ndlocr-lite)  CC BY 4.0, National Diet Library, Japan
+          - NDL Koten OCR-Lite (https://github.com/ndl-lab/ndlkotenocr-lite)  CC BY 4.0, National Diet Library, Japan
+          - Python, the packages in tenki/requirements.txt and hensen/app/requirements.txt, and the Microsoft Visual C++ runtime DLLs, under their own licenses.
+          See THIRD_PARTY_NOTICES.md.
+          "@ | Set-Content -Encoding UTF8 "$dst/NOTICE.txt"
+          & "$dst/python/python.exe" -c "import sys; sys.path.insert(0,r'$PWD/$dst/tenki'); sys.path.insert(0,r'$PWD/$dst/hensen/app'); import tkinter, tenkihyo.project, hensen_app, webview; print('portable ok')"
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          # Inno Setup は動作確認した版に固定
+          choco install innosetup --version=6.7.1 -y --no-progress
+          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.1.$env:GITHUB_RUN_NUMBER" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$v" "/DSourceDir=$PWD\dist\ChibanTools" installer/ChibanToolsSetup.iss
+          if (-not (Test-Path out/ChibanToolsSetup.exe)) { throw "installer was not built" }
+          Get-Item out/ChibanToolsSetup.exe | Select-Object Name, Length
+
+      - name: Test the installer (silent install, then uninstall)
+        shell: pwsh
+        run: |
+          $inst = Join-Path $env:RUNNER_TEMP "inst"
+          Start-Process out/ChibanToolsSetup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/TASKS=desktop_tenki,desktop_hensen","/DIR=$inst" -Wait
+          if (-not (Test-Path "$inst/python/pythonw.exe")) { throw "install failed: pythonw.exe missing" }
+          & "$inst/python/python.exe" -c "import sys; sys.path.insert(0,r'$inst/tenki'); sys.path.insert(0,r'$inst/hensen/app'); import tkinter, tenkihyo.config, hensen_app, webview; print('installed app ok'); print('data dir:', tenkihyo.config.DATA_DIR)"
+          $desk = [Environment]::GetFolderPath('Desktop')
+          foreach ($n in "転記表作成アプリ.lnk","地番変遷図作成アプリ.lnk") { Write-Host "$n exists: $(Test-Path (Join-Path $desk $n))" }
+          foreach ($k in 'HKCU:\Software\Classes\.chiban\DefaultIcon','HKCU:\Software\Classes\Tenkihyo.File\shell\open\command','HKCU:\Software\Classes\ChibanHensen.File\shell\open\command') {
+            if (-not (Test-Path $k)) { throw "registry key missing: $k" }
+          }
+          if (-not (Test-Path "$inst/shared/assets/chiban-file.ico")) { throw "chiban-file.ico missing" }
+          # アンインストールで、ファイルと登録がすべて消えること
+          Start-Process "$inst/unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path "$inst/python/pythonw.exe") { throw "uninstall left pythonw.exe" }
+          foreach ($k in 'HKCU:\Software\Classes\.chiban\DefaultIcon','HKCU:\Software\Classes\Tenkihyo.File','HKCU:\Software\Classes\ChibanHensen.File') {
+            if (Test-Path $k) { throw "uninstall left registry key: $k" }
+          }
+          Write-Host "uninstall ok"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChibanToolsSetup
+          path: out/ChibanToolsSetup.exe
+
+  # 「v1.0.1」のようなタグを push したときだけ実行される。
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write  # Releases へインストーラーを添付するために必要(このジョブだけ)
+    steps:
+      - name: Download installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ChibanToolsSetup
+          path: out
+
+      - name: Release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          files: out/ChibanToolsSetup.exe

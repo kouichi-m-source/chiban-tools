@@ -25,3 +25,5 @@ pillow / pypdfium2 / openpyxl / numpy / opencv-python-headless / onnxruntime / l
 | 名前 | 用途 |
 |---|---|
 | Inno Setup | インストーラーの作成 |
+| Python(python.org の配布版) | 2つのアプリを動かす。インストーラーに1組同梱 |
+| Microsoft Visual C++ ランタイムの DLL | 一部のライブラリが使う。Python の隣に同梱(Microsoft の再配布条件に従う) |
