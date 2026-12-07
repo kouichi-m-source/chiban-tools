@@ -523,6 +523,11 @@ class App(tk.Tk):
         self.addr.bind("<KeyRelease>", lambda e: self._addr_edited())
         self.addr.bind("<FocusOut>", lambda e: self._flush_address())
         self._addr_parcel, self._addr_job, self._addr_shown = None, None, ""
+        self.alt_msg = tk.StringVar(value="")
+        ttk.Label(ab, textvariable=self.alt_msg, style="addr.Card.TLabel", foreground="#7A3E00").pack(
+            side="top", anchor="w", padx=4, pady=(8, 2))
+        self.alt_fr = ttk.Frame(ab, style="addr.Card.TFrame")          # 所在がほかにも読めたときの候補(押すと入れ替わる)
+        self.alt_fr.pack(side="top", fill="x", padx=4)
         # --- 転記表の行
         t1 = card.body("rows")
         cols = ["確度", "順位番号"] + COLS + ["元ファイル(頁)", "要確認の理由"]
@@ -691,6 +696,24 @@ class App(tk.Tk):
             self.addr.insert("1.0", text)
         self._addr_parcel, self._addr_shown = num, text
         self.addr.configure(state="normal" if num else "disabled")
+        for w in self.alt_fr.winfo_children():
+            w.destroy()
+        ch = self.pj.address_choices(num) if num else []
+        if len(ch) > 1:
+            self.alt_msg.set("所在がほかにも読めました。いま入っているのは先頭の候補です。違うときは、下の候補を押すと入れ替わります。"
+                             if num not in self.pj.addresses else "所在がほかにも読めています(いまは決めた所在が入っています)。")
+            for a in ch[1:]:
+                ttk.Button(self.alt_fr, text=a, command=lambda a=a: self._pick_address(a)).pack(side="top", anchor="w", pady=1)
+        else:
+            self.alt_msg.set("")
+
+    def _pick_address(self, a: str):
+        num = self.cur_parcel
+        if not num or num not in self.pj.parcels:
+            return
+        self.pj.set_address(num, a)
+        self._show_address()
+        self._fill_parcels()
 
     def rename_parcel_dialog(self):
         if not self.cur_parcel:
@@ -737,7 +760,7 @@ class App(tk.Tk):
         self.plist.delete(0, "end")
         for k, pc in self.pj.parcels.items():
             low = sum(1 for r in pc.rows if r.conf != "高" and not r.meta.get("skip"))
-            self.plist.insert("end", f"{k}" + (f"  ⚠{low}" if low else ""))
+            self.plist.insert("end", f"{k}" + (f"  ⚠{low}" if low else "") + ("  ※所在" if self.pj.address_conflict(k) else ""))
         self._keys = list(self.pj.parcels)
         if keep in self._keys:
             self.plist.selection_set(self._keys.index(keep))

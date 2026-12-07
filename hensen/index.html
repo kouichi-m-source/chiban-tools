@@ -462,17 +462,28 @@ function splitAddr(b1){
   return {id:m[1],alias:al,prefix:s.slice(0,m.index)};
 }
 function guessTitle(prefix){
-  prefix=String(prefix||'').split(/[\/／]/)[0];   // 所在が「/」で2つ以上あるときは、最初の1つを題名にする
-  if(!prefix)return '地番変遷図';
-  const m=prefix.match(/^(.+?[区郡])(.+)$/);
-  return (m?`${m[1]} ${m[2]}`:prefix)+' 地番変遷図';
+  // 所在は地番ごとに1つ。図の題名にだけ、使われている所在を重複なしで「/」で並べる
+  const list=[];
+  (Array.isArray(prefix)?prefix:[prefix]).forEach(x=>String(x||'').split(/[\/／]/).forEach(a=>{a=a.trim();if(a&&!list.includes(a))list.push(a)}));
+  if(!list.length)return '地番変遷図';
+  const fmt=a=>{const m=a.match(/^(.+?[区郡])(.+)$/);return m?`${m[1]} ${m[2]}`:a};
+  return list.map(fmt).join('/')+' 地番変遷図';
+}
+// 転記表のシート(二次元配列)から、2行目の「所在」「地番」を読む。新しい様式: A2=所在 B2=値 C2=地番 D2=値(データは5行目から)。旧様式ならnl=false
+function sheetHead(rows){
+  let hr=-1,hc=-1;
+  for(let r=0;r<Math.min(rows.length,8)&&hr<0;r++)for(let c=0;c<(rows[r]||[]).length;c++)if(normStr(rows[r][c]).replace(/\s/g,'')==='登記地番'){hr=r;hc=c;break}
+  if(hr<0)return null;
+  const cv=(r,c)=>{const v=rows[r]&&rows[r][c];return v==null?'':normStr(v).trim()};
+  const nl=cv(hr+1,hc).replace(/\s/g,'')==='所在';
+  return {hr,hc,nl,ds:hr+(nl?4:3),addr:nl?cv(hr+1,hc+1):'',pno:nl?cv(hr+1,hc+3):''};
 }
 
 function importWorkbook(wb,XL){
   const warn=[],info={sheets:0,skipped:[],noDateOwners:0};
   const nodes=new Map(),aliasMap=new Map();
   const sheets=[];
-  let prefix='';
+  let prefix='';const addrs=[];
   const seenId=new Map();
   // --- 1. シートの読み取り ---
   wb.SheetNames.forEach(sn=>{
@@ -480,9 +491,9 @@ function importWorkbook(wb,XL){
     const ws=wb.Sheets[sn];
     const rows=XL.utils.sheet_to_json(ws,{header:1,raw:true,defval:null,blankrows:true});
     if(!rows.length){info.skipped.push(sn);return}
-    let hr=-1,hc=-1;
-    for(let r=0;r<Math.min(rows.length,8)&&hr<0;r++)for(let c=0;c<(rows[r]||[]).length;c++)if(normStr(rows[r][c]).replace(/\s/g,'')==='登記地番'){hr=r;hc=c;break}
-    if(hr<0){info.skipped.push(sn);return}
+    const hd=sheetHead(rows);
+    if(!hd){info.skipped.push(sn);return}
+    const {hr,hc}=hd;
     let b1='';for(let c=hc+1;c<rows[hr].length;c++){const v=normStr(rows[hr][c]).trim();if(v){b1=v;break}}
     const ad=splitAddr(b1);
     const excl=/除外/.test(sn)||/除外/.test(b1);
@@ -491,9 +502,12 @@ function importWorkbook(wb,XL){
     let id=null,memo=[];
     if(ad)id=ad.id;
     else if(sm)id=sm[0];
+    if(!id&&hd.pno){const m2=hd.pno.replace(/\s/g,'').match(PARCEL_RE);if(m2)id=m2[0]}
     if(!id){warn.push(`シート「${sn}」: 地番を読み取れませんでした(読み込まず)`);return}
+    const saddr=hd.addr||(ad&&ad.prefix)||'';          // この地番の所在(新様式は2行目、旧様式はB1の前半)
     if(sm&&ad){const strip=x=>x.replace(/^又/,'');
       if(strip(sm[0])!==strip(ad.id)&&strip(sm[0])!==strip(ad.alias||''))warn.push(`シート「${sn}」: セルの地番(${ad.id})とシート名の地番(${sm[0]})が違います`)}
+    if(saddr&&!addrs.includes(saddr))addrs.push(saddr);
     if(ad&&!prefix&&ad.prefix)prefix=ad.prefix;
     if(seenId.has(id)){
       warn.push(`地番 ${id} のシートが複数あります(「${seenId.get(id)}」と「${sn}」)。後のものを「${id}(重複)」として扱います`);
@@ -501,7 +515,7 @@ function importWorkbook(wb,XL){
     }
     seenId.set(id,sn);
     if(ad&&ad.alias){aliasMap.set(ad.alias,id)}
-    sheets.push({sn,id,rows,excl,memo,label:id,hr});
+    sheets.push({sn,id,rows,excl,memo,label:id,hr,ds:hd.ds,addr:saddr});
   });
   info.sheets=sheets.length;
   if(!sheets.length)throw new Error('「登記地番」で始まる地番シートが見つかりませんでした');
@@ -516,7 +530,7 @@ function importWorkbook(wb,XL){
     if(!nodes.has(id))nodes.set(id,{id,label:id,hasSheet:false,excl:false,memo:[],owners:[],evRows:[],uses:[],absorbs:[],children:[],createdBy:null,closedInto:null});
     return nodes.get(id);
   };
-  sheets.forEach(s=>{const n=mk(s.id);n.hasSheet=true;n.excl=s.excl;n.memo=s.memo.slice()});
+  sheets.forEach(s=>{const n=mk(s.id);n.hasSheet=true;n.excl=s.excl;n.memo=s.memo.slice();n.addr=s.addr});
   const mergeEdges=[],splitEdges=[];
   const addEdge=(list,e,ka,kb)=>{
     const f=list.find(x=>x[ka]===e[ka]&&x[kb]===e[kb]);
@@ -527,7 +541,7 @@ function importWorkbook(wb,XL){
   sheets.forEach(s=>{
     const self=s.id,P=nodes.get(self);
     const isSelf=t=>{const r=resolve(t);return r===self};
-    for(let i=s.hr+3;i<s.rows.length;i++){
+    for(let i=s.ds;i<s.rows.length;i++){
       const r=s.rows[i];if(!r)continue;
       const dt=parseDateAny(r[0]);
       const cell=j=>{const v=r[j];return v==null?'':String(v).trim()};
@@ -672,11 +686,12 @@ function importWorkbook(wb,XL){
   let top=HDR;
   roots.forEach(r=>{if(!placed.has(r.id))top=place(r,top)});
   // --- 7. 部品の生成 ---
-  const out={title:guessTitle(prefix),periods,boxes:[],rels:[],owners:[],lines:[],arrows:[],groups:null};
+  const out={title:guessTitle(addrs.length?addrs:prefix),periods,boxes:[],rels:[],owners:[],lines:[],arrows:[],groups:null};
   const pd=x=>{const p=Math.floor(x/3+1e-9);return [p,Math.round((x-3*p)*1000)/1000]};
   const addBox=(n,x,y,target,withUse,withMemo)=>{
     const [p,dx]=pd(x);
     const b={no:n.label,use:(withUse&&!n.noUse)?n.use:'',p,dx,y,target:!!target};
+    if(n.addr)b.addr=n.addr;          // この地番の所在(地番ごとに1つ)
     if(withMemo){const mm=[];if(n.excl)mm.push('除外');n.memo.filter(t=>/^(欠番再開|B1の地番|地番が重複)/.test(t)).forEach(t=>mm.push(t));if(!n.hasSheet&&!/\(旧\)$/.test(n.id))mm.push('シートなし');if(mm.length)b.memo=mm.join('・')}
     out.boxes.push(b);return b;
   };
@@ -1217,11 +1232,11 @@ function refresh(skip){
 }
 
 /* ---- 保存ファイル(共通JSON): common=転記表(Excelと同じ中身) / tenki=転記表アプリ専用 / hensen=変遷図アプリ専用 ---- */
-const BUNDLE_APP='chiban-bundle',BUNDLE_VER=1;
+const BUNDLE_APP='chiban-bundle',BUNDLE_VER=2;
 let BUNDLE={rest:{},common:null};     // 読み込んだファイルのうち、このアプリが書き換えない部分(common・tenkiなど)
 let BASIS='';                          // 図を作ったときの common の指紋(転記表の更新を見つけるため)
 function hashCommon(c){const s=JSON.stringify(c);let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(16)+':'+s.length}
-function wbToCommon(wb){return {sheets:wb.SheetNames.map(n=>({name:n,rows:XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null,blankrows:true})}))}}
+function wbToCommon(wb){return {sheets:wb.SheetNames.map(n=>{const rows=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null,blankrows:true});const h=sheetHead(rows);return Object.assign({name:n},h&&h.nl?{address:h.addr,parcel:h.pno||n}:{},{rows})})}}
 function commonToWb(c){const wb=XLSX.utils.book_new();c.sheets.forEach(s=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(s.rows||[]),String(s.name).slice(0,31)));return wb}
 /* ---- .chiban = zip(bundle.json + pages/…)の最小実装。画像などは展開せず、そのまま持ち越す ---- */
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
