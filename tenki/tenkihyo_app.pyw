@@ -460,8 +460,15 @@ class App(tk.Tk):
 
     # ---------------------------------------------------------------- UI
     def _ui(self):
+        # メッセージ欄: メニュー(ファイル・設定…)のすぐ下の高さ、右寄せ
+        mrow = ttk.Frame(self)
+        mrow.pack(fill="x", padx=6, pady=(2, 0))
+        self.status = tk.StringVar(value="資料(PDF・JPEG等)を選んでください。読み込むたびに追加されます。")
+        sl = ttk.Label(mrow, textvariable=self.status, anchor="e", justify="right", foreground="#444")
+        sl.pack(side="right", fill="x", expand=True)
+        sl.bind("<Configure>", lambda e: sl.configure(wraplength=max(200, e.width - 8)))
         top = ttk.Frame(self)
-        top.pack(fill="x", padx=6, pady=(6, 0))
+        top.pack(fill="x", padx=6, pady=(4, 0))
         RoundButton(top, "使い方", self.howto).pack(side="right", padx=(8, 0))
         acts = ttk.Frame(top)
         acts.pack(side="left")
@@ -475,14 +482,9 @@ class App(tk.Tk):
                                   ("AIの回答を取り込む…", self.import_answer)], idle).pack(side="left", padx=6)
         RoundButton(acts, "転記表Excel出力", self.export).pack(side="left")
         self.busy = BusyBar(acts)                      # 読み込み中だけボタンの位置に重ねる
-        self.status = tk.StringVar(value="資料(PDF・JPEG等)を選んでください。読み込むたびに追加されます。")
-        sl = ttk.Label(top, textvariable=self.status, anchor="w", justify="left")
-        sl.pack(side="left", fill="x", expand=True, padx=(14, 0))
-        sl.bind("<Configure>", lambda e: sl.configure(wraplength=max(200, e.width - 8)))
-
-        # 共通のボタン行の下は、2つの画面を切り替える(いま選んでいる側が札で分かり、切り替えると画面が横へ滑る)
-        self.tabs = SlideTabs(self, ["OCR読み取り結果確認", "転記表編集"], self._tab_pos, self._tab_selected, selected=1)
-        self.tabs.pack(anchor="w", padx=6, pady=(8, 0))
+        # 同じ行の右隣: 2つの画面を切り替える(いま選んでいる側が札で分かり、切り替えると画面が横へ滑る)。ボタン同士より広く空ける
+        self.tabs = SlideTabs(top, ["OCR読み取り結果確認", "転記表編集"], self._tab_pos, self._tab_selected, selected=1)
+        self.tabs.pack(side="left", padx=(48, 0))
         self.stage = tk.Frame(self, highlightthickness=0, borderwidth=0)
         self.stage.pack(fill="both", expand=True)
         self.page_ocr = ttk.Frame(self.stage)
@@ -498,13 +500,6 @@ class App(tk.Tk):
         pcard.pack(fill="both", expand=True, padx=(0, 4))
         pbody = pcard.body("parcel")
         ttk.Button(pbody, text="地番を修正…", command=self.rename_parcel_dialog).pack(side="bottom", fill="x", pady=(6, 0))
-        self.addr = tk.Text(pbody, height=5, width=18, wrap="char", font="TkTextFont", borderwidth=0,
-                            highlightthickness=1, highlightbackground="#C4C8CD")
-        self.addr.pack(side="bottom", fill="x")
-        self.addr.bind("<KeyRelease>", lambda e: self._addr_edited())
-        self.addr.bind("<FocusOut>", lambda e: self._flush_address())
-        self._addr_parcel, self._addr_job, self._addr_shown = None, None, ""
-        ttk.Label(pbody, text="所在(B1)", style="parcel.Card.TLabel").pack(side="bottom", anchor="w", pady=(8, 2))
         self.plist = tk.Listbox(pbody, exportselection=False, width=18, height=6, borderwidth=0,
                                 highlightthickness=1, highlightbackground="#C4C8CD")
         self.plist.pack(fill="both", expand=True)
@@ -513,11 +508,21 @@ class App(tk.Tk):
 
         mid = ttk.Frame(pw)
         pw.add(mid, weight=5)
-        card = Card(mid, [("rows", "転記表の行"), ("unread", "未読領域(機械が読めなかった所)")])
+        card = Card(mid, [("rows", "転記表の行"), ("unread", "未読領域(機械が読めなかった所)"), ("addr", "所在")])
         card.pack(fill="both", expand=True)
         # ページ一覧: 見出し札の行の右端に置く
         ttk.Button(mid, text="ページ一覧(地番・種類の修正)", command=self.pages_dialog).place(
             relx=1.0, x=-2, y=0, anchor="ne")
+        # --- 所在(選んだ地番の所在。転記表の2行目「所在」に入る)
+        ab = card.body("addr")
+        ttk.Label(ab, text="選んでいる地番の所在です。転記表の2行目「所在」に入ります。1つの地番に所在は1つです。",
+                  style="addr.Card.TLabel").pack(side="top", anchor="w", padx=4, pady=(4, 4))
+        self.addr = tk.Text(ab, height=4, width=60, wrap="char", font="TkTextFont", borderwidth=0,
+                            highlightthickness=1, highlightbackground="#C4C8CD")
+        self.addr.pack(side="top", fill="x", padx=4)
+        self.addr.bind("<KeyRelease>", lambda e: self._addr_edited())
+        self.addr.bind("<FocusOut>", lambda e: self._flush_address())
+        self._addr_parcel, self._addr_job, self._addr_shown = None, None, ""
         # --- 転記表の行
         t1 = card.body("rows")
         cols = ["確度", "順位番号"] + COLS + ["元ファイル(頁)", "要確認の理由"]

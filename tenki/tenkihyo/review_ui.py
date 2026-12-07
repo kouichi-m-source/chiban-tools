@@ -11,6 +11,7 @@ from PIL import Image, ImageTk
 
 from . import review
 from .model import CELL_KINDS, DOC_TYPES
+from .parse_old import FIELD_NAMES
 from .widgets import RoundButton, RoundToggle
 
 AUTO = "自動"
@@ -67,12 +68,19 @@ class OcrReview(ttk.Frame):
         # --- 上: 読み取り結果
         box = ttk.LabelFrame(right, text="読み取り結果(範囲ごと。行を選ぶと下の画像で枠が光ります)")
         box.pack(fill="x")
-        cols = ("no", "kind", "conf", "text")
-        self.tv = ttk.Treeview(box, columns=cols, show="headings", height=7, selectmode="browse")
-        for c, t, w, st in (("no", "番号", 52, False), ("kind", "原因", 90, False),
-                            ("conf", "確度", 60, False), ("text", "読み取り結果", 2400, False)):
+        hd = ttk.Frame(box)                                     # 表の右上: この用紙の種類
+        hd.pack(side="top", fill="x")
+        self.dtype = ttk.Combobox(hd, values=DOC_TYPES, width=10, state="readonly")
+        self.dtype.pack(side="right", padx=(4, 6), pady=(2, 2))
+        self.dtype.bind("<<ComboboxSelected>>", lambda e: self.set_doc_type())
+        ttk.Label(hd, text="この用紙の種類").pack(side="right")
+        self.cols = ["no", "kind", "conf", "text"] + [f"f{i}" for i in range(len(FIELD_NAMES))] + ["how"]
+        self.tv = ttk.Treeview(box, columns=self.cols, show="headings", height=7, selectmode="browse")
+        heads = [("番号", 44), ("原因(押して選ぶ)", 130), ("確度", 52), ("読み取り文字(ダブルクリックで直す)", 330)]
+        heads += [(n, 110) for n in FIELD_NAMES] + [("扱い", 230)]
+        for c, (t, w) in zip(self.cols, heads):
             self.tv.heading(c, text=t, anchor="w")
-            self.tv.column(c, width=w, stretch=st, anchor="w")
+            self.tv.column(c, width=w, stretch=False, anchor="w")
         sx = ttk.Scrollbar(box, orient="horizontal", command=self.tv.xview)
         sv = ttk.Scrollbar(box, orient="vertical", command=self.tv.yview)
         self.tv.configure(xscrollcommand=sx.set, yscrollcommand=sv.set)
@@ -93,20 +101,11 @@ class OcrReview(ttk.Frame):
         self.btn_add.pack(side="left")
         RoundButton(bar, "選んだ範囲を削除", self.delete_region).pack(side="left", padx=(4, 0))
         RoundButton(bar, "自動の切り分けに戻す", self.reset_regions).pack(side="left", padx=(4, 12))
-        ttk.Label(bar, text="原因").pack(side="left")
-        self.kind = ttk.Combobox(bar, values=[AUTO] + CELL_KINDS, width=10, state="readonly")
-        self.kind.set(AUTO)
-        self.kind.pack(side="left", padx=(4, 12))
-        self.kind.bind("<<ComboboxSelected>>", lambda e: self.set_kind())
         bar2 = ttk.Frame(right)
         bar2.pack(fill="x", pady=(0, 2))
         RoundButton(bar2, "選んだ範囲を読み直す", self.reread_region).pack(side="left")
         RoundButton(bar2, "このページを読み直す", self.reread_page).pack(side="left", padx=(4, 12))
         RoundButton(bar2, "転記表に反映", self.apply).pack(side="left")
-        ttk.Label(bar2, text="    この用紙の種類").pack(side="left")
-        self.dtype = ttk.Combobox(bar2, values=DOC_TYPES, width=10, state="readonly")
-        self.dtype.pack(side="left", padx=(4, 0))
-        self.dtype.bind("<<ComboboxSelected>>", lambda e: self.set_doc_type())
         self.note = ttk.Label(right, text="", foreground="#555")
         self.note.pack(fill="x", anchor="w")
         self.note.bind("<Configure>", lambda e: self.note.configure(wraplength=max(300, e.width - 8)))
@@ -128,7 +127,7 @@ class OcrReview(ttk.Frame):
         self.cv.bind("<Button-5>", lambda e: self.zoom(1 / 1.15))
         self.cv.bind("<Configure>", lambda e: self._redraw_if_fit())
         self.fit_mode = True
-        self.status = ttk.Label(right, text="ドラッグで移動 / ホイールで拡大縮小 / 「範囲を追加」を押してからドラッグで囲む")
+        self.status = ttk.Label(right, text="ホイールで拡大縮小 / スクロールバーで移動 / 「範囲を追加」を押してからドラッグで囲む")
         self.status.pack(fill="x", anchor="w")
 
     # ------------------------------------------------------------ 一覧
@@ -178,11 +177,13 @@ class OcrReview(ttk.Frame):
         self.fill_table()
         self.dtype.set(pg.doc_type)
         if review.uses_cells(pg):
-            self.note.configure(text="用紙の種類は自動で判定した結果です(上の「この用紙の種類」で直せます)。「原因」は、読み取った情報が何かの指定です"
-                                     "(所在・地番・転記表の各欄。自動=中身から判定)。原因と読み取り結果は表の中で直接直せます。")
+            self.note.configure(text="用紙の種類は自動で判定した結果です(表の右上の「この用紙の種類」で直せます)。「原因」は、読み取った情報が何かの指定です"
+                                     "(所在・地番・転記表の各欄。自動=中身から判定)。原因・読み取り文字・転記表の欄は、表の中で直接直せます。")
         else:
             self.note.configure(text=f"この用紙は「{pg.doc_type}」と判定されています。現行登記簿は表の罫線で自動的に読むため、切り分けは使いません。"
-                                     "旧登記簿・土地台帳の場合は、上の「この用紙の種類」を直してください。")
+                                     "旧登記簿・土地台帳の場合は、表の右上の「この用紙の種類」を直してください。")
+
+    NF = len(FIELD_NAMES)
 
     def fill_table(self):
         pg = self.page
@@ -190,14 +191,31 @@ class OcrReview(ttk.Frame):
         if not pg:
             return
         if review.uses_cells(pg):
+            try:
+                prev = review.region_previews(pg, self.regions)
+            except Exception:
+                prev = [({}, "")] * len(self.regions)
             for i, r in enumerate(self.regions):
                 t, cf = review.region_text(pg, r["box"])
-                self.tv.insert("", "end", iid=str(i), values=(i + 1, r.get("kind") or AUTO,
-                               f"{int(cf * 100)}%" if t else "-", t or "(読み取れた文字なし)"))
+                kind = r.get("kind") or ""
+                fields, how = prev[i] if i < len(prev) else ({}, "")
+                if kind in ("所在", "地番"):
+                    fv = [""] * self.NF                      # 値は「読み取り文字」の1枠だけ
+                elif kind == "対象外":
+                    fv = [""] * self.NF
+                else:
+                    fv = [fields.get(n, "") for n in FIELD_NAMES]
+                if kind:
+                    kl = kind
+                else:
+                    det = [n for n in fields if n != "変更年月日"]
+                    kl = f"{AUTO}({det[0]})" if det else AUTO
+                self.tv.insert("", "end", iid=str(i), values=(
+                    i + 1, kl, f"{int(cf * 100)}%" if t else "-", t or "(読み取れた文字なし)", *fv, how))
         else:
             ls = sorted(review._merge_lines(pg), key=lambda l: (l.y0, l.x0))
             self.tv.insert("", "end", iid="0", values=(1, "-", f"{int(min((l.conf for l in ls), default=0) * 100)}%",
-                           " ".join(l.text for l in ls) or "(読み取れた文字なし)"))
+                           " ".join(l.text for l in ls) or "(読み取れた文字なし)", *([""] * self.NF), "表の罫線で自動的に読みます"))
         if self.sel is not None and self.tv.exists(str(self.sel)):
             self.tv.selection_set(str(self.sel))
 
@@ -205,8 +223,6 @@ class OcrReview(ttk.Frame):
         self._end_edit()
         s = self.tv.selection()
         self.sel = int(s[0]) if s and review.uses_cells(self.page) else None
-        if self.sel is not None and self.sel < len(self.regions):
-            self.kind.set(self.regions[self.sel].get("kind") or AUTO)
         self.draw()
 
     # ------------------------------------------------------------ 表の中での直接編集
@@ -223,63 +239,91 @@ class OcrReview(ttk.Frame):
         if not pg or not review.uses_cells(pg) or self.tv.identify_region(e.x, e.y) != "cell":
             return None
         row = self.tv.identify_row(e.y)
-        return (int(row), self.tv.identify_column(e.x)) if row else None
+        if not row:
+            return None
+        return int(row), int(self.tv.identify_column(e.x)[1:]) - 1         # (範囲の番号, 列の位置 0始まり)
 
     def _tv_click(self, e):
         c = self._cell_at(e)
-        if c and c[1] == "#2" and self._edit is None:           # 原因: 1回押すと選択肢が開く
-            self.after_idle(lambda: self._edit_kind(c[0]))
+        if c and c[1] == 1 and self._edit is None:              # 原因: 1回押すと選択肢の一覧が出る
+            self._pick_kind(c[0], e.x_root, e.y_root)
 
     def _tv_dclick(self, e):
         c = self._cell_at(e)
-        if c and c[1] == "#4":                                    # 読み取り結果: ダブルクリックで直す
-            self._end_edit()
-            self.after_idle(lambda: self._edit_text(c[0]))
-
-    def _edit_kind(self, i):
-        bb = self.tv.bbox(str(i), "#2")
-        if not bb or i >= len(self.regions):
+        if not c or c[0] >= len(self.regions):
             return
-        cb = ttk.Combobox(self.tv, values=[AUTO] + CELL_KINDS, state="readonly")
-        cb.set(self.regions[i].get("kind") or AUTO)
-        cb.place(x=bb[0], y=bb[1], width=max(bb[2], 120), height=bb[3])
-        self._edit = cb
+        self._end_edit()
+        if c[1] == 3:                                             # 読み取り文字: ダブルクリックで直す
+            self.after_idle(lambda: self._edit_text(c[0]))
+        elif 4 <= c[1] < 4 + self.NF:                             # 転記表の欄: ダブルクリックで直す
+            if (self.regions[c[0]].get("kind") or "") in ("所在", "地番", "対象外"):
+                return
+            self.after_idle(lambda: self._edit_field(c[0], c[1] - 4))
 
-        def chosen(_=None):
-            v = cb.get()
-            self._end_edit()
+    def _pick_kind(self, i, x, y):
+        """原因を選ぶ一覧(押した場所に出る)。"""
+        if i >= len(self.regions):
+            return
+        m = tk.Menu(self, tearoff=0)
+        cur = self.regions[i].get("kind") or ""
+
+        def chosen(v):
             self.regions[i]["kind"] = "" if v == AUTO else v
+            self.regions[i].pop("vals", None)                    # 原因を変えたら、欄で直した値は捨てる
             self.sel = i
             self._commit()
-        cb.bind("<<ComboboxSelected>>", chosen)
-        cb.bind("<Escape>", lambda e: self._end_edit())
-        cb.focus_set()
-        cb.tk.call("ttk::combobox::Post", str(cb))
+        for v in [AUTO] + CELL_KINDS:
+            m.add_command(label=("● " if (v == AUTO and not cur) or v == cur else "    ") + v,
+                          command=lambda v=v: chosen(v))
+        try:
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
 
-    def _edit_text(self, i):
-        bb = self.tv.bbox(str(i), "#4")
-        pg = self.page
-        if not bb or i >= len(self.regions) or not pg:
+    def _entry_over(self, i, col, initial, on_done):
+        bb = self.tv.bbox(str(i), col)
+        if not bb:
             return
-        old, _ = review.region_text(pg, self.regions[i]["box"])
         x = max(bb[0], 0)
         en = ttk.Entry(self.tv)
-        en.insert(0, old)
+        en.insert(0, initial)
         en.place(x=x, y=bb[1], width=max(120, min(bb[2], self.tv.winfo_width() - x - 4)), height=bb[3])
         self._edit = en
 
         def done(save):
             v = en.get()
             self._end_edit()
-            if save and v.strip() != old:
-                self.pj.review_set_text(self.pid, self.regions[i]["box"], v)
-                self.app.status.set("読み取り結果を直しました(「転記表に反映」で行に反映します。直した文字の確度は高です)")
-                self.fill_table()
+            on_done(save, v)
         en.bind("<Return>", lambda e: done(True))
         en.bind("<Escape>", lambda e: done(False))
         en.after(300, lambda: en.winfo_exists() and en.bind("<FocusOut>", lambda e: done(True)))   # 他へ移ったら確定
         en.focus_set()
         en.select_range(0, "end")
+
+    def _edit_text(self, i):
+        pg = self.page
+        if i >= len(self.regions) or not pg:
+            return
+        old, _ = review.region_text(pg, self.regions[i]["box"])
+
+        def done(save, v):
+            if save and v.strip() != old:
+                self.pj.review_set_text(self.pid, self.regions[i]["box"], v)
+                self.app.status.set("読み取り結果を直しました(「転記表に反映」で行に反映します。直した文字の確度は高です)")
+                self.fill_table()
+        self._entry_over(i, "#4", old, done)
+
+    def _edit_field(self, i, k):
+        name = FIELD_NAMES[k]
+        old = self.tv.set(str(i), f"f{k}")
+
+        def done(save, v):
+            if save and v.strip() != old:
+                self.regions[i].setdefault("vals", {})[name] = v.strip()
+                self.sel = i
+                self._commit()
+                self.app.status.set(f"「{name}」の欄を直しました(「転記表に反映」で行に反映します)")
+        self._entry_over(i, f"#{5 + k}", old, done)
 
     # ------------------------------------------------------------ 用紙の種類
     def set_doc_type(self):
@@ -336,6 +380,12 @@ class OcrReview(ttk.Frame):
                                     font=("TkDefaultFont", 14, "bold"))
 
     def _mode(self):
+        if self.adding.get() and self.page and not review.uses_cells(self.page):
+            self.adding.set(False)
+            self.btn_add._on = False
+            self.btn_add._draw()
+            messagebox.showinfo("範囲を追加", f"この用紙は「{self.page.doc_type}」と判定されています。現行登記簿は表の罫線で自動的に読むので、"
+                                "範囲は使いません。旧登記簿・土地台帳なら、表の右上の「この用紙の種類」を直してください。", parent=self)
         self.cv.configure(cursor="crosshair" if self.adding.get() else "")
 
     def _press(self, e):
@@ -344,19 +394,16 @@ class OcrReview(ttk.Frame):
             self._drag0 = (x, y)
             return
         self._drag0 = None
-        hit = self._hit(x / self.scale, y / self.scale)
+        hit = self._hit(x / self.scale, y / self.scale)       # 画像の移動はしない(ホイールで拡大縮小、スクロールバーで移動)
         if hit is not None and review.uses_cells(self.page):
             self.sel = hit
             self.tv.selection_set(str(hit))
-        self.cv.scan_mark(e.x, e.y)
 
     def _move(self, e):
         if self._drag0:
             self.cv.delete("new")
             self.cv.create_rectangle(*self._drag0, self.cv.canvasx(e.x), self.cv.canvasy(e.y),
                                      outline="#2B9348", width=3, dash=(6, 3), tags="new")
-        else:
-            self.cv.scan_dragto(e.x, e.y, gain=1)
 
     def _release(self, e):
         if not self._drag0:
@@ -420,14 +467,6 @@ class OcrReview(ttk.Frame):
         self.sel = None
         self.show_page(self.pid)
         self.fill_tree_keep()
-
-    def set_kind(self):
-        pg = self.page
-        if not pg or not review.uses_cells(pg) or self.sel is None:
-            return
-        v = self.kind.get()
-        self.regions[self.sel]["kind"] = "" if v == AUTO else v
-        self._commit()
 
     def rotate(self, deg):
         pg = self.page
