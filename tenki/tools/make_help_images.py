@@ -400,31 +400,30 @@ def review_shot(app, top, new_toplevels):
     pg = Page(pid="p0099", file="サンプル旧登記簿.pdf", index=1, image=path, doc_type=DOC_KYUU,
               section="甲区", parcel="123-4", lines=lines)
     app.pj.pages.append(pg)
-    app.open_review()
+    app.tabs.select(0, animate=False)
     pump(app)
-    w = app._review
-    w.geometry("1380x900+20+20")
+    w = app.review
     w.tree.selection_set("p0099")
     pump(app)
     w.regions = [{"box": [640, 120, 1200, 700], "kind": ""}, {"box": [640, 700, 1200, 1380], "kind": ""},
-                 {"box": [80, 120, 640, 700], "kind": "地目変更"}, {"box": [80, 700, 640, 1380], "kind": "対象外"}]
+                 {"box": [80, 120, 640, 700], "kind": "地番"}, {"box": [80, 700, 640, 1380], "kind": "対象外"}]
     w._commit()
     w.sel = 0
     w.tv.selection_set("0")
     w.kind.set("自動")
-    w.lift()
     pump(app, 0.8)
-    grab(app, "review", window_area(w), [
+    grab(app, "review", window_area(app), [
         (1, rect(w.tv), "tr"), (2, rect(w.kind), "t"), (3, rect(w.btn_add), "t"),
         (4, rect(find(w, "選んだ範囲を読み直す")), "tl"), (5, rect(find(w, "転記表に反映")), "tr"),
         (6, rect(w.cv), "tr")])
-    w.destroy()
+    app.tabs.select(1, animate=False)
+    pump(app)
     app.pj.pages.remove(pg)
 
 
 # ------------------------------------------------------------------ 注釈と図
-MAIN_MARKS = [(236, 13), (112, 66), (885, 52), (1318, 52), (88, 748), (60, 300),
-              (520, 94), (1180, 91), (580, 245), (200, 600), (960, 600)]
+MAIN_MARKS = [(236, 13), (112, 66), (885, 52), (1318, 52), (88, 842), (60, 300),
+              (540, 145), (1190, 142), (580, 245), (200, 600), (960, 600)]
 def annotate():
     im = Image.open(OUT / "main_plain.png").convert("RGB")
     d = ImageDraw.Draw(im)

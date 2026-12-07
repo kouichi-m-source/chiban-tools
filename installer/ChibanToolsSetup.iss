@@ -77,7 +77,8 @@ Root: HKCU; Subkey: "Software\Classes\ChibanHensen.File\shell\open\command"; Val
 [Run]
 ; 以前の転記表作成アプリの辞書(文字・画像)があり、新しい場所に辞書がまだ無ければ、コピーして引き継ぐ(元は消さない)。設定ファイルは古い場所を指すので、引き継がない
 Filename: "{cmd}"; Parameters: "/C robocopy ""{localappdata}\Programs\TenkihyoApp\data\dict"" ""{localappdata}\ChibanTools\tenki-data\dict"" /E /R:1 /W:1"; Flags: runhidden; Check: ShouldMigrateDict; StatusMsg: "以前の辞書を引き継いでいます..."
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\tenki\tenkihyo_app.pyw"""; WorkingDir: "{app}\tenki"; Description: "{#TenkiName}を起動する"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\tenki\tenkihyo_app.pyw"""; WorkingDir: "{app}\tenki"; Description: "{#TenkiName}を起動する"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\hensen\app\hensen_app.py"""; WorkingDir: "{app}\hensen"; Description: "{#HensenName}を起動する"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 function ShouldMigrateDict: Boolean;

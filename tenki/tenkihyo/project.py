@@ -330,6 +330,7 @@ class Project:
 
     def analyze(self, progress: Optional[Progress] = None, rename: Optional[Dict[str, str]] = None):
         pr = progress or (lambda *a: None)
+        review.apply_page_attrs(self.pages)          # OCR確認で「地番」と指定した範囲は、ページの地番にする
         keep: Dict[str, List[Row]] = {}
         for num, pc in self.parcels.items():
             kept = [r for r in pc.rows if r.approved or r.meta.get("manual") or r.meta.get("keep")]
@@ -416,6 +417,9 @@ class Project:
                         if a:
                             cand.append(a)
                         break
+            for p in self.pages:                        # OCR確認で「所在」と指定した範囲
+                if not p.excluded and p.cells and (p.parcel or UNKNOWN) == num:
+                    cand.extend(review.attr_texts(p, "所在"))
             if pc.address:                              # 表題部の所在欄
                 cand.append(pc.address)
             pc.address = self.join_addresses(cand)
@@ -476,6 +480,13 @@ class Project:
         p = self.page_of(pid)
         if p:
             review.rotate_reset(p, degrees_cw)
+            self.save()
+
+    def review_set_text(self, pid: str, box, text: str):
+        """範囲の読み取り結果を人が直した文字にする。"""
+        p = self.page_of(pid)
+        if p:
+            review.set_region_text(p, box, text)
             self.save()
 
     def review_set_cells(self, pid: str, cells: Optional[List[dict]]):

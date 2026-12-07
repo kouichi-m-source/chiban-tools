@@ -298,8 +298,8 @@ def parse_old_pages(pages: List[Page], number: str) -> List[Row]:
             t = to_new_chars("".join(norm(l.text) for l in bl))
             r = None
             prefer = "genin"
-            if fk == "対象外":
-                continue                        # 利用者が転記しない範囲に指定した
+            if fk in ("対象外", "所在", "地番"):
+                continue                        # 転記しない範囲、またはページの所在・地番(行にはしない)
             if sct in (SEC_OTSU, SEC_OTHER):
                 continue                        # 乙・丙・丁・戊区(所有権以外)は転記しない
             if "法務省令" in t and "移記" in t:        # 様式変更に伴う移記の記載は転記しない

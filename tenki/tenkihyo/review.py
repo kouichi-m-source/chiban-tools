@@ -11,7 +11,8 @@ from .ingest import rotate_page
 from .model import DOC_GENBO, DOC_OTHER, Line, Page
 from .ocr import KOTEN, LITE, Engine, EngineMissing
 from .parse_old import SEC_OTHER, SEC_OTSU, _merge_lines, page_cells
-from .wareki import norm
+from .textutil import find_parcels, norm_hyphen
+from .wareki import kan_text_to_arabic, norm
 
 
 def uses_cells(page: Page) -> bool:
@@ -54,6 +55,42 @@ def rotate_reset(page: Page, degrees_cw: int) -> None:
     """ページ画像を回す。向きが変わるので、文字の読み取り結果と切り分けは破棄する(読み直しは手動)。"""
     rotate_page(page, degrees_cw)
     page.lines, page.lines_koten, page.cells = [], [], None
+
+
+def set_region_text(page: Page, box, text: str) -> None:
+    """範囲の読み取り結果を、人が直した文字にする(範囲の中の行を1行に置き換える。確度は高)。"""
+    x0, y0, x1, y1 = [int(v) for v in box]
+
+    def inside(l: Line) -> bool:
+        return x0 <= (l.x0 + l.x1) / 2 < x1 and y0 <= (l.y0 + l.y1) / 2 < y1
+    page.lines = [l for l in page.lines if not inside(l)]
+    page.lines_koten = [l for l in page.lines_koten if not inside(l)]
+    text = (text or "").strip()
+    if text:
+        page.lines.append(Line(text, 1.0, x0, y0, x1, y1))
+
+
+def attr_texts(page: Page, kind: str) -> List[str]:
+    """原因(属性)を kind(所在・地番)に指定した範囲の、読み取り結果の文字。"""
+    out = []
+    for c in page.cells or []:
+        if c.get("kind") == kind:
+            t, _ = region_text(page, c["box"])
+            if t:
+                out.append(t)
+    return out
+
+
+def apply_page_attrs(pages: List[Page]) -> None:
+    """範囲に「地番」と指定されていれば、その文字をページの地番にする(人の指定なので推測の印は外す)。"""
+    for p in pages:
+        for t in attr_texts(p, "地番"):
+            t = norm_hyphen(kan_text_to_arabic(t)).replace("番", "-").replace("の", "-")
+            r = find_parcels(t)
+            num = r[0][0] if r else (__import__("re").search(r"\d+(?:-\d+){0,2}", t) or [None])[0]
+            if num:
+                p.parcel, p.parcel_guess = num.strip("-"), False
+                break
 
 
 def _engines(s: Settings):
