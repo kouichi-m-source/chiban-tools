@@ -8,9 +8,10 @@ from PIL import Image
 from .classify import classify_page
 from .config import Settings
 from .ingest import rotate_page
-from .model import DOC_GENBO, DOC_OTHER, Line, Page
+from .model import DOC_DAICHO, DOC_GENBO, DOC_OTHER, Line, Page
 from .ocr import KOTEN, LITE, Engine, EngineMissing
-from .parse_old import SEC_OTHER, SEC_OTSU, _merge_lines, page_cells
+from .parse_old import (SEC_OTHER, SEC_OTSU, _merge_lines, apply_vals, page_cells, page_units, row_fields,
+                        unit_row)
 from .textutil import find_parcels, norm_hyphen
 from .wareki import kan_text_to_arabic, norm
 
@@ -21,13 +22,50 @@ def uses_cells(page: Page) -> bool:
 
 
 def auto_regions(page: Page) -> List[dict]:
-    """自動で見つけた切り分け [{"box": [x0,y0,x1,y1], "kind": ""}](読む順)。"""
+    """自動で見つけた切り分け [{"box": [x0,y0,x1,y1], "kind": ""}](読む順)。
+    転記表の行を作るときと同じ切り分け(parse_old.page_units)なので、転記表編集の画面の四角と一致する。"""
     lines = sorted(_merge_lines(page), key=lambda l: (l.y0, l.x0))
     try:
-        cells = page_cells(page, lines)
+        units = page_units(page, lines)
     except Exception:
-        cells = []
-    return [{"box": [int(v) for v in c[0]], "kind": ""} for c in cells if c[1] not in (SEC_OTSU, SEC_OTHER)]
+        units = []
+    return [{"box": [int(v) for v in u[1]], "kind": ""} for u in units]
+
+
+def region_previews(page: Page, regions: List[dict]):
+    """範囲ごとに [(転記表の欄の値 {欄名: 文字}, 扱い)] を返す。所在・地番・対象外は欄を持たない。
+    扱いは「行になる」「行にならない(理由)」「所在」「地番」「対象外」。"""
+    lines = sorted(_merge_lines(page), key=lambda l: (l.y0, l.x0))
+    is_dai = page.doc_type == DOC_DAICHO
+    try:
+        units = {tuple(int(v) for v in u[1]): u for u in page_units(page, lines)}
+    except Exception:
+        units = {}
+    out = []
+    for i, rg in enumerate(regions, 1):
+        box = tuple(int(v) for v in rg["box"])
+        fk = rg.get("kind") or ""
+        if fk in ("所在", "地番", "対象外"):
+            out.append(({}, fk))
+            continue
+        u = units.get(box)
+        if u:
+            bl, _, sct, order_no, reg = u[0], u[1], u[2], u[3], u[4]
+        else:
+            bl, sct, order_no, reg = lines_in(page, box), "", i, ""
+        if not bl:
+            out.append(({}, "行にならない(文字なし)"))
+            continue
+        r = unit_row(page, bl, box, sct, order_no, reg, fk, is_dai)
+        vals = rg.get("vals") or {}
+        if vals:
+            r = apply_vals(page, r, vals, box, order_no, fk, bl)
+        if r is None:
+            why = "乙区など(転記しない)" if sct in (SEC_OTSU, SEC_OTHER) else "内容が転記表の欄に当てはまらない"
+            out.append(({}, "行にならない(" + why + ")"))
+        else:
+            out.append((row_fields(r), "行になる"))
+    return out
 
 
 def current_regions(page: Page) -> List[dict]:

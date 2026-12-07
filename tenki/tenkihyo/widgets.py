@@ -11,6 +11,7 @@ PALETTE = {
     "parcel": ("#E8EBF0", "#F7F9FC", "#C3C9D3"),   # 霞ねず(地番)
     "rows": ("#E2EBF8", "#F6F9FE", "#B4C6E2"),     # 淡藍(転記表の行)
     "unread": ("#F8EFD8", "#FEFAF0", "#DECDA0"),   # 淡金(未読領域)
+    "addr": ("#E4F1E8", "#F5FBF7", "#B2D4BC"),     # 淡若草(所在)
 }
 
 
