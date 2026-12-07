@@ -85,7 +85,7 @@ def main():
         pg = fresh()
         pg.on("dialog", lambda d: d.accept())
         # 読み込み
-        shot(pg, "load_buttons", (0, 0, 560, 90), [(1, rect(pg, "#btnLoad"), "r")])
+        shot(pg, "load_buttons", (0, 0, 560, 100), [(1, rect(pg, "#btnLoad"), "b")])
         load(pg, keep_report=True)
         r = rect(pg, "#rep")
         shot(pg, "load_report", (r[0] - 4, r[1] - 4, r[2] + 4, r[3] + 4), [(1, rect(pg, "#repOk"), "r")])
@@ -96,8 +96,8 @@ def main():
         tab(pg, "data")
         shot(pg, "overview", None, [
             (1, union(rect(pg, "#mFileBtn"), rect(pg, "#mHelpBtn")), "r"),
-            (2, union(rect(pg, "#btnSave"), rect(pg, "#btnPrint")), "r"),
-            (3, union(rect(pg, ".zctl"), rect(pg, "#btnPaper")), "b"),
+            (2, union(rect(pg, "#btnLoad"), rect(pg, "#btnPrint")), "b"),
+            (3, union(rect(pg, ".zctl"), rect(pg, "#btnPaper")), "t"),
             (4, rect(pg, "#main"), "tl"),
             (5, rect(pg, "#phandle"), "l"),
             (6, rect(pg, "#panel"), "tl"),
@@ -204,7 +204,9 @@ def main():
         # 保存
         pg4 = fresh()
         load(pg4)
-        shot(pg4, "save_button", (0, 0, 560, 90), [(1, rect(pg4, "#btnSave"), "r")])
+        pg4.evaluate("say('保存しました: 地番データ.chiban', 'ok')")       # 保存したあとの表示を見せる
+        pg4.wait_for_timeout(1900)
+        shot(pg4, "save_button", (0, 0, 640, 100), [(1, rect(pg4, "#btnSave"), "b"), (2, rect(pg4, "#msg"), "b")])
         pg4.click("#mFileBtn")
         pg4.wait_for_timeout(200)
         shot(pg4, "save_menu", (0, 0, 420, 235), [(2, union(rect(pg4, "#miSave"), rect(pg4, "#miSaveAs")), "r")])

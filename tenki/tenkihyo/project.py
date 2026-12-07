@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import aiset
+from . import aiset, review
 from .classify import assign_parcels, classify_page
 from .config import DATA_DIR, Settings, ensure_dirs
 from .consistency import finalize, split_meta
@@ -466,6 +466,37 @@ class Project:
                     p.excluded = excluded
                     p.exclude_reason = "" if not excluded else "利用者が除外"
         self.analyze()
+
+    # ------------------------------------------------ OCR確認(向き・切り分け・読み直し)
+    def page_of(self, pid: str) -> Optional[Page]:
+        return next((p for p in self.pages if p.pid == pid), None)
+
+    def review_rotate(self, pid: str, degrees_cw: int):
+        """向きを直す。読み取り結果と切り分けは破棄(読み直しは手動)。この画面から反映するまで転記表の行は変えない。"""
+        p = self.page_of(pid)
+        if p:
+            review.rotate_reset(p, degrees_cw)
+            self.save()
+
+    def review_set_cells(self, pid: str, cells: Optional[List[dict]]):
+        """切り分けを保存する。None で自動に戻す。"""
+        p = self.page_of(pid)
+        if p:
+            p.cells = None if cells is None else [{"box": [int(v) for v in c["box"]], "kind": c.get("kind", "")}
+                                                  for c in cells]
+            self.save()
+
+    def review_reread_page(self, pid: str, log=None):
+        p = self.page_of(pid)
+        if p:
+            review.reread_page(self.settings, p, self.work, log)
+            self.save()
+
+    def review_reread_region(self, pid: str, box, log=None) -> int:
+        p = self.page_of(pid)
+        n = review.reread_region(self.settings, p, box, self.work, log) if p else 0
+        self.save()
+        return n
 
     def find_spots(self):
         """AI相談の候補: 確度「低」の行 + 機械で読めなかった領域。"""

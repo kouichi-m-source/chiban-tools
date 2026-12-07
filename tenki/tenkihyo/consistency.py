@@ -5,7 +5,7 @@ from typing import Dict, List
 from .dictionary import Dictionary
 from .model import Parcel, Row
 from .textutil import find_parcels
-from .wareki import era_ok, sort_key
+from .wareki import era_ok, old_numerals_to_arabic, sort_key
 
 SEP = "，"
 
@@ -146,6 +146,9 @@ def finalize(parcels: Dict[str, Parcel], d: Dictionary) -> List[str]:
     nxt = max([r.rid for p in parcels.values() for r in p.rows] + [0])
     for p in parcels.values():
         finalize_split_texts(p)
+        for r in p.rows:                         # 表に入れる文字の旧字の数字は、算用数字にする
+            for k in ("merge", "split", "chimoku", "kanchi", "owner", "hyoji", "note"):
+                setattr(r, k, old_numerals_to_arabic(getattr(r, k)))
         apply_dictionary(p, d)
         for r in p.rows:
             check_row(r)

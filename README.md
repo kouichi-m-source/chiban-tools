@@ -5,15 +5,11 @@
 | フォルダ | 中身 |
 |---|---|
 | `tenki/` | 転記表作成アプリ(Python / tkinter)。登記簿・旧登記簿・土地台帳のPDF/画像を読み取り、転記表Excelにまとめる |
-| `hensen/` | 地番変遷図作成アプリ(HTML + pywebview)。転記表から変遷図を作り、印刷・PDF保存する |
+| `hensen/` | 地番変遷図作成アプリ(HTML + pywebview)。転記表から変遷図を作り、印刷・PDF出力する |
 | `shared/` | `.chiban` ファイルの仕様書、ファイルのアイコン、架空データの見本 |
 | `installer/` | 2つのアプリを1本で入れるインストーラー(Python を1組同梱して共用) |
 
 各フォルダの README に、そのアプリの使い方があります。LICENSE は `tenki/` `hensen/` `shared/` のそれぞれにあり、対象を先頭に書いています。他者の部品の表記は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
-
-## 実データを入れないこと
-
-登記簿の画像、地番、所有者名、それらを含む転記表・`.chiban` ファイルは、このリポジトリに入れません(`.gitignore` で除外しています)。見本は `shared/sample/` の架空データだけです。
 
 ## インストール(Windows)
 

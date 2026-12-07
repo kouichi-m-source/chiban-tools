@@ -283,6 +283,9 @@ class App(tk.Tk):
         self.status.set("新規の状態です")
 
     def _after_replace(self):
+        w = getattr(self, "_review", None)
+        if w is not None and w.winfo_exists() and w.pj.pages != self.pj.pages:
+            w.destroy()                                # 開き直し・新規で、画面の中身が古くなる
         self.cur_parcel = None
         self._addr_parcel = None                      # 入れ替え前の欄の内容は持ち込まない
         self._show_address()
@@ -465,6 +468,10 @@ class App(tk.Tk):
         idle = lambda: not self._working
         DropButton(acts, "読み取る", [("資料を追加して読み取る…", self.pick_files),
                                   ("フォルダごと追加して読み取る…", self.pick_dir)], idle).pack(side="left")
+        RoundButton(acts, "開く", lambda: None if self._working else self.file_open()).pack(side="left", padx=(6, 0))
+        RoundButton(acts, "OCR確認", lambda: None if self._working else self.open_review()).pack(side="left", padx=(6, 0))
+        DropButton(acts, "保存", [("上書き保存  (Ctrl+S)", self.file_save),
+                                ("名前を付けて保存…", self.file_save_as)], idle).pack(side="left", padx=(6, 0))
         DropButton(acts, "AI相談", [("AI相談セットを出力", self.make_sets),
                                   ("AIの回答を取り込む…", self.import_answer)], idle).pack(side="left", padx=6)
         RoundButton(acts, "転記表Excel出力", self.export).pack(side="left")
@@ -1153,6 +1160,19 @@ class App(tk.Tk):
         ttk.Button(bt, text="取り込む", command=go).pack(side="right", padx=6)
 
     # ---------------------------------------------------------------- 出力ほか
+    def open_review(self):
+        """OCR確認画面(ページごとの読み取り結果・向き・切り分けの確認と修正)。"""
+        if not self.pj.pages:
+            messagebox.showinfo("OCR確認", "まだ資料を読み込んでいません。「読み取る」で資料を追加してください。")
+            return
+        w = getattr(self, "_review", None)
+        if w is not None and w.winfo_exists():
+            w.deiconify()
+            w.lift()
+            return
+        from tenkihyo.review_ui import OcrReview
+        self._review = OcrReview(self)
+
     def pages_dialog(self):
         dlg = tk.Toplevel(self)
         dlg.title("ページ一覧")
