@@ -22,7 +22,8 @@ from tenkihyo.dictionary import find_similar
 from tenkihyo.helptext import TOPICS
 from tenkihyo.model import COLS, COL_KEYS, DOC_TYPES
 from tenkihyo.project import Project
-from tenkihyo.widgets import BusyBar, Card, DropButton, RoundButton, RoundToggle
+from tenkihyo.review_ui import OcrReview
+from tenkihyo.widgets import BusyBar, Card, DropButton, RoundButton, RoundToggle, SlideTabs
 
 ensure_dirs()
 LOG = DATA_DIR / "logs" / "error.log"
@@ -283,15 +284,14 @@ class App(tk.Tk):
         self.status.set("新規の状態です")
 
     def _after_replace(self):
-        w = getattr(self, "_review", None)
-        if w is not None and w.winfo_exists() and w.pj.pages != self.pj.pages:
-            w.destroy()                                # 開き直し・新規で、画面の中身が古くなる
         self.cur_parcel = None
         self._addr_parcel = None                      # 入れ替え前の欄の内容は持ち込まない
         self._show_address()
         self._fill_parcels()
         self._fill_rows()
         self._fill_spots()
+        if getattr(self, "review", None) is not None:
+            self.review.refresh()                       # 開き直し・新規・解析のやり直しのあとの表示
 
     def on_close(self):
         if not self._confirm_discard("終了"):
@@ -469,7 +469,6 @@ class App(tk.Tk):
         DropButton(acts, "読み取る", [("資料を追加して読み取る…", self.pick_files),
                                   ("フォルダごと追加して読み取る…", self.pick_dir)], idle).pack(side="left")
         RoundButton(acts, "開く", lambda: None if self._working else self.file_open()).pack(side="left", padx=(6, 0))
-        RoundButton(acts, "OCR確認", lambda: None if self._working else self.open_review()).pack(side="left", padx=(6, 0))
         DropButton(acts, "保存", [("上書き保存  (Ctrl+S)", self.file_save),
                                 ("名前を付けて保存…", self.file_save_as)], idle).pack(side="left", padx=(6, 0))
         DropButton(acts, "AI相談", [("AI相談セットを出力", self.make_sets),
@@ -481,7 +480,17 @@ class App(tk.Tk):
         sl.pack(side="left", fill="x", expand=True, padx=(14, 0))
         sl.bind("<Configure>", lambda e: sl.configure(wraplength=max(200, e.width - 8)))
 
-        pw = ttk.PanedWindow(self, orient="horizontal")
+        # 共通のボタン行の下は、2つの画面を切り替える(いま選んでいる側が札で分かり、切り替えると画面が横へ滑る)
+        self.tabs = SlideTabs(self, ["OCR読み取り結果確認", "転記表編集"], self._tab_pos, self._tab_selected, selected=1)
+        self.tabs.pack(anchor="w", padx=6, pady=(8, 0))
+        self.stage = tk.Frame(self, highlightthickness=0, borderwidth=0)
+        self.stage.pack(fill="both", expand=True)
+        self.page_ocr = ttk.Frame(self.stage)
+        self.page_edit = ttk.Frame(self.stage)
+        self._tab_pos(1.0)
+        self.review = OcrReview(self.page_ocr, self)
+        self.review.pack(fill="both", expand=True)
+        pw = ttk.PanedWindow(self.page_edit, orient="horizontal")
         pw.pack(fill="both", expand=True, padx=6, pady=6)
         left = ttk.Frame(pw)
         pw.add(left, weight=0)
@@ -1160,18 +1169,18 @@ class App(tk.Tk):
         ttk.Button(bt, text="取り込む", command=go).pack(side="right", padx=6)
 
     # ---------------------------------------------------------------- 出力ほか
+    def _tab_pos(self, pos):
+        """札の位置(0=OCR読み取り結果確認、1=転記表編集)に合わせて、2つの画面を横へ動かす。"""
+        self.page_ocr.place(relx=-pos, rely=0, relwidth=1, relheight=1)
+        self.page_edit.place(relx=1 - pos, rely=0, relwidth=1, relheight=1)
+
+    def _tab_selected(self, i):
+        if i == 0:
+            self.review.refresh()
+
     def open_review(self):
-        """OCR確認画面(ページごとの読み取り結果・向き・切り分けの確認と修正)。"""
-        if not self.pj.pages:
-            messagebox.showinfo("OCR確認", "まだ資料を読み込んでいません。「読み取る」で資料を追加してください。")
-            return
-        w = getattr(self, "_review", None)
-        if w is not None and w.winfo_exists():
-            w.deiconify()
-            w.lift()
-            return
-        from tenkihyo.review_ui import OcrReview
-        self._review = OcrReview(self)
+        """OCR読み取り結果確認のタブへ切り替える。"""
+        self.tabs.select(0)
 
     def pages_dialog(self):
         dlg = tk.Toplevel(self)

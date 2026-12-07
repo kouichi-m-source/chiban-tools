@@ -315,3 +315,80 @@ class BusyBar(tk.Canvas):
                 t = t[:-1]
             t += "…"
         self.create_text(W // 2, H // 2 + 1, text=t, font=f, fill="#1C2430")
+
+
+class SlideTabs(tk.Canvas):
+    """2つ並んだ共通枠。いま選んでいる側に「選択中」の札があり、切り替えると札が横へ動く。
+    on_pos(pos): 札の位置 0.0(左)〜1.0(右)を、動いている間じゅう知らせる(画面を一緒にスライドさせる用)。"""
+    S = 3
+
+    def __init__(self, master, labels, on_pos, on_select=None, selected=1):
+        bg = ttk.Style().lookup("TFrame", "background") or master.winfo_toplevel().cget("bg")
+        self.f = tkfont.nametofont("TkDefaultFont")
+        self.labels = list(labels)
+        self.tw = max(self.f.measure(t) for t in self.labels) + 56
+        self.h = self.f.metrics("linespace") + 20
+        super().__init__(master, width=self.tw * len(self.labels) + 8, height=self.h, highlightthickness=0,
+                         borderwidth=0, bg=bg, cursor="hand2")
+        self._bg = tuple(v // 256 for v in self.winfo_rgb(bg))
+        self.on_pos, self.on_select = on_pos, on_select
+        self.idx, self.pos, self._anim, self._img = selected, float(selected), None, None
+        self.bind("<Button-1>", self._click)
+        self._draw()
+
+    def _click(self, e):
+        i = min(len(self.labels) - 1, max(0, (e.x - 4) // self.tw))
+        self.select(i)
+
+    def select(self, i, animate=True):
+        if i == self.idx and self._anim is None:
+            return
+        self.idx = i
+        if self._anim:
+            self.after_cancel(self._anim)
+            self._anim = None
+        if self.on_select:
+            self.on_select(i)
+        if not animate:
+            self.pos = float(i)
+            self._frame_done()
+            return
+        start, t0 = self.pos, 0
+        n = 14
+
+        def step(k=0):
+            k += 1
+            t = k / n
+            e = 1 - (1 - t) ** 3                       # 出だしが速く、終わりでゆっくり止まる
+            self.pos = start + (i - start) * e
+            self._draw()
+            self.on_pos(self.pos)
+            if k < n:
+                self._anim = self.after(16, step, k)
+            else:
+                self._anim = None
+                self.pos = float(i)
+                self._frame_done()
+        step()
+
+    def _frame_done(self):
+        self._draw()
+        self.on_pos(self.pos)
+
+    def _draw(self):
+        S, W, H = self.S, self.tw * len(self.labels) + 8, self.h
+        im = Image.new("RGB", (W * S, H * S), self._bg)
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle((S, S, (W - 1) * S, (H - 1) * S), 12 * S, fill=_rgb("#E6EAF0"), outline=_rgb("#B9C0CB"),
+                            width=int(1.3 * S))
+        x = 4 + self.pos * self.tw
+        d.rounded_rectangle((x * S, 4 * S, (x + self.tw) * S, (H - 4) * S), 9 * S, fill=_rgb("#CFE0F7"),
+                            outline=_rgb("#3D6BB3"), width=int(1.6 * S))
+        self._img = ImageTk.PhotoImage(im.resize((W, H), Image.LANCZOS))
+        self.delete("all")
+        self.create_image(0, 0, anchor="nw", image=self._img)
+        for i, t in enumerate(self.labels):
+            near = max(0.0, 1 - abs(self.pos - i))
+            col = "#" + "".join(f"{int(a + (b - a) * near):02X}" for a, b in
+                                zip(_rgb("#5C6675"), _rgb("#14213D")))
+            self.create_text(4 + self.tw * i + self.tw // 2, H // 2, text=t, fill=col, font="TkDefaultFont")
