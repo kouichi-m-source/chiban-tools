@@ -131,6 +131,7 @@ def main():
     app.plist.selection_set(0)
     app._select_parcel()
     app.tree.selection_set("3")
+    app.tabs.select(1, animate=False)
     app.update()
     app.update()
     app.update_idletasks()
@@ -403,6 +404,7 @@ def review_shot(app, top, new_toplevels):
     app.tabs.select(0, animate=False)
     pump(app)
     w = app.review
+    w.fill_tree()
     w.tree.selection_set("p0099")
     pump(app)
     w.regions = [{"box": [640, 120, 1200, 700], "kind": ""}, {"box": [640, 700, 1200, 1380], "kind": ""},
@@ -414,7 +416,7 @@ def review_shot(app, top, new_toplevels):
     tvr = rect(w.tv)
     grab(app, "review", window_area(app), [
         (1, tvr, "tr"), (2, (tvr[0] + 44, tvr[1], tvr[0] + 174, tvr[1] + 50), "t"), (3, rect(w.btn_add), "t"),
-        (4, rect(find(w, "選んだ範囲を読み直す")), "tl"), (5, rect(find(w, "転記表に反映")), "tr"),
+        (4, rect(find(w, "選んだ範囲を読み直す")), "tl"), (5, rect(app.btn_apply), "b"),
         (6, rect(w.cv), "tr")])
     app.tabs.select(1, animate=False)
     pump(app)
@@ -422,8 +424,8 @@ def review_shot(app, top, new_toplevels):
 
 
 # ------------------------------------------------------------------ 注釈と図
-MAIN_MARKS = [(236, 13), (112, 66), (935, 42), (1346, 78), (535, 118), (60, 300),
-              (228, 97), (1190, 142), (600, 246), (200, 600), (960, 600)]
+MAIN_MARKS = [(236, 13), (112, 66), (440, 938), (1346, 78), (108, 133), (60, 300), (228, 97), (1418, 75),
+              (600, 250), (200, 600), (700, 447)]
 def annotate():
     im = Image.open(OUT / "main_plain.png").convert("RGB")
     d = ImageDraw.Draw(im)
