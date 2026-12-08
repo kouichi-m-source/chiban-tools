@@ -26,7 +26,7 @@ from .wareki import kan2int
 
 BUNDLE = "bundle.json"
 BUNDLE_APP = "chiban-bundle"
-BUNDLE_VER = 1
+BUNDLE_VER = 2                                        # 2: common.sheets[] に address(所在)・parcel(地番)を持つ。1のファイルも読める
 OWN_KEYS = ("app", "ver", "meta", "common", "tenki")      # 転記表アプリが書く部分。ほか(hensen など)は持ち越す
 
 Progress = Callable[[str, int, int, str], None]      # (フェーズ, 現在, 全体, メッセージ)
@@ -174,7 +174,8 @@ class Project:
                     rows.append(row)
                 while rows and not rows[-1]:
                     rows.pop()
-                sheets.append({"name": ws.title, "rows": rows})
+                ad, pn = ws["B2"].value, ws["D2"].value
+                sheets.append({"name": ws.title, "address": str(ad or ""), "parcel": str(pn or ws.title), "rows": rows})
             wb.close()
         return sheets
 
@@ -422,11 +423,25 @@ class Project:
                     cand.extend(review.attr_texts(p, "所在"))
             if pc.address:                              # 表題部の所在欄
                 cand.append(pc.address)
-            pc.address = self.join_addresses(cand)
+            parts = [a for a in self.join_addresses(cand).split("/") if a]
+            pc.address = parts[0] if parts else ""         # 転記表までは、1つの地番に所在は1つ。先頭を採用
+            pc.address_alts = parts[1:]                    # ほかの候補は、画面で選び直せるよう残す
+
+    def address_choices(self, parcel: str) -> List[str]:
+        """この地番の所在の候補すべて(いま採用中のものを先頭に、重複なし)。"""
+        pc = self.parcels.get(parcel)
+        cur = self.address_of(parcel)
+        legacy = [a for a in (self.addresses.get(parcel, "")).split("/") if a][1:]    # 以前の形式(「/」で並べた値)の2つ目以降
+        cand = [cur] + legacy + ([pc.address] if pc else []) + (pc.address_alts if pc else [])
+        return [a for a in dict.fromkeys(c.strip() for c in cand if c and c.strip())]
+
+    def address_conflict(self, parcel: str) -> bool:
+        """所在が複数読めて、まだ人が1つに決めていない。"""
+        return parcel not in self.addresses and len(self.address_choices(parcel)) > 1
 
     def address_of(self, parcel: str) -> str:
         if parcel in self.addresses:
-            return self.addresses[parcel]
+            return self.addresses[parcel].split("/")[0].strip()
         pc = self.parcels.get(parcel)
         return pc.address if pc else ""
 

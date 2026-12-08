@@ -83,6 +83,7 @@ class Parcel:
     number: str
     rows: List[Row] = field(default_factory=list)
     pages: List[str] = field(default_factory=list)
-    address: str = ""             # 所在(分かれば)
+    address: str = ""             # 所在(分かれば。1地番に1つ)
+    address_alts: List[str] = field(default_factory=list)   # 所在がほかにも読めたときの候補(採用しなかったもの)
     log: List[str] = field(default_factory=list)
     skipped: List[str] = field(default_factory=list)   # 転記表の対象外として除いた記載(工場財団など)

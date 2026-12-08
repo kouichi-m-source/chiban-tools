@@ -257,6 +257,167 @@ def page_cells(pg: Page, lines: List[Line]):
     return res
 
 
+def page_units(pg: Page, lines: List[Line]):
+    """転記表の行を作る単位(切り分け) [(行の集まり, 範囲, 区分, 読む順, 領域, 原因の指定, 利用者が直した欄の値)]。
+    OCR読み取り結果確認の画面も同じものを使うので、2つの画面で四角が一致する。"""
+    units = []          # (行の集まり, 範囲, 区分, 順位, 領域, 原因の指定)
+    seq = {}
+    if pg.cells is not None:                # 利用者が切り分けを直したページ: その範囲をそのまま使う
+        for i, c in enumerate(pg.cells, 1):
+            box = tuple(int(v) for v in c["box"])
+            bl = [l for l in lines if box[0] <= (l.x0 + l.x1) / 2 < box[2] and box[1] <= (l.y0 + l.y1) / 2 < box[3]]
+            if bl:
+                units.append((bl, box, "", i, "", c.get("kind", ""), c.get("vals") or {}))
+    else:
+        try:
+            cells = page_cells(pg, lines)
+        except Exception:
+            cells = []
+        for box, sct, n, reg, ink in cells:
+            bl = [l for l in lines if box[0] <= (l.x0 + l.x1) / 2 < box[2] and box[1] <= (l.y0 + l.y1) / 2 < box[3]]
+            if bl:
+                seq[sct] = seq.get(sct, 0) + 1               # 文字のあるマスだけ数える(読む順)
+                units.append((bl, tuple(box), sct, seq[sct], reg, "", {}))
+        if len(units) < 3:                      # マスが見つからない・少なすぎる: 従来どおり横罫線の帯で区切る
+            units = []
+            for (y0, y1) in _bands(pg, lines):
+                bl = [l for l in lines if y0 <= (l.y0 + l.y1) / 2 < y1]
+                if bl:
+                    box = (min(l.x0 for l in bl) - 60, max(y0, min(l.y0 for l in bl) - 30),
+                           max(l.x1 for l in bl) + 60, min(y1 if y1 < 10 ** 6 else 10 ** 9, max(l.y1 for l in bl) + 30))
+                    units.append((bl, box, "", 0, "", "", {}))
+    return units
+
+
+FIELD_COLS = (("date", "変更年月日"), ("merge", "合筆"), ("split", "分筆"), ("chimoku", "地目変更"),
+              ("kanchi", "換地処分"), ("owner", "所有権移転"), ("hyoji", "表示変更"))
+FIELD_NAMES = [n for _, n in FIELD_COLS]
+
+
+def row_fields(r) -> dict:
+    """行(Row)を、転記表の欄の名前ごとの文字にする。分筆は地番の読みから「○から分筆」「○に分筆」の形で見せる。"""
+    if r is None:
+        return {}
+    out = {}
+    for k, n in FIELD_COLS:
+        v = getattr(r, k, "") or ""
+        if k == "split" and not v:
+            if r.meta.get("split_from"):
+                v = f"{r.meta['split_from']}から分筆"
+            elif r.meta.get("split_targets"):
+                v = SEP.join(r.meta["split_targets"]) + "に分筆"
+        out[n] = v
+    return {n: v for n, v in out.items() if v}
+
+
+def apply_vals(pg: Page, r, vals: dict, box, order_no, fk, bl):
+    """利用者が表の中で直した欄の値で、行を上書きする。読み取れず行にならなかった範囲も、値があれば行にする。"""
+    if r is None:
+        r = Row(conf="低")
+        r.source = f"{pg.doc_type} {pg.pid}"
+        r.page = pg.pid
+        r.box = tuple(int(v) for v in box)
+        if order_no:
+            r.meta["order"] = str(order_no)
+        if fk:
+            r.meta["region_kind"] = fk
+    for k, n in FIELD_COLS:
+        if n in vals:
+            setattr(r, k, vals[n].strip())
+            if k == "split":
+                r.meta.pop("split_from", None)
+                r.meta.pop("split_targets", None)
+            if k == "merge":
+                r.meta.pop("merge_in", None)
+    r.meta.pop("skip", None)
+    r.flags = [f for f in r.flags if "読み取れない" not in f and "読み取り" not in f]
+    r.flags.append("表の中で直した値")
+    return r
+
+
+def unit_row(pg: Page, bl, box, sct, order_no, reg, fk, is_dai):
+    """1つの切り分けから転記表の行を作る。行にならなければ None。"""
+    t = to_new_chars("".join(norm(l.text) for l in bl))
+    r = None
+    prefer = "genin"
+    if fk in ("対象外", "所在", "地番"):
+        return None                        # 転記しない範囲、またはページの所在・地番(行にはしない)
+    if sct in (SEC_OTSU, SEC_OTHER):
+        return None                        # 乙・丙・丁・戊区(所有権以外)は転記しない
+    if "法務省令" in t and "移記" in t:        # 様式変更に伴う移記の記載は転記しない
+        return None
+    if want(fk, "分筆", "分筆" in t):
+        head = t.split("分筆")[0]
+        ps = [p for p, _ in find_parcels(head)]
+        r = Row(conf="低")
+        if "から分筆" in t and ps:
+            r.meta["split_from"] = ps[0]
+        elif ps:
+            r.meta["split_targets"] = ps
+        else:
+            r.flags.append("分筆の地番を読み取れない")
+    elif want(fk, "合筆", "合筆" in t):
+        ps = [p for p, _ in find_parcels(t.split("合筆")[0])]
+        r = Row(merge=(SEP.join(ps) + "を") if ps else "", conf="低", meta={"merge_in": ps})
+        if not ps:
+            r.flags.append("合筆の地番を読み取れない")
+    elif want(fk, "換地処分", "換地" in t):
+        r = Row(kanchi=t[:40], conf="低")
+    elif want(fk, "地目変更", "地目" in t and re.search(CH_RE, t)):
+        m = re.findall(CH_RE, t.split("地目")[-1]) or re.findall(CH_RE, t)
+        r = Row(chimoku=m[-1] if m else "", conf="低")
+        if not m:
+            r.flags.append("地目を読み取れない")
+    elif want(fk, "所有権移転",
+              (re.search(r"所有権(移転|保存)|所有者|買収|売買|相続", t)
+               or (sct == SEC_KOU and any(STRICT_CO.search(norm(l.text)) for l in bl)))
+              and (not is_dai or sct == SEC_KOU or reg == "所有権")):
+        prefer = "uketsuke"
+        nm = ""
+        for rx in (STRICT_CO, CO_RE):          # まず会社名・団体名らしい行、なければ広く
+            for l in bl:
+                if rx.search(l.text) and len(norm(l.text)) >= 4 and not re.search(r"所有権|原因|受付", l.text):
+                    nm = clean_name(re.sub(r"^所有者", "", norm(l.text)))
+                    break
+            if nm:
+                break
+        r = Row(owner=nm, conf="低")
+        if not nm:
+            r.flags.append("所有者名を読み取れない(手書きの可能性)")
+    elif fk == "表示変更":
+        r = Row(hyoji=t[:40], conf="低")
+    elif not fk and is_dai and (sct == SEC_KOU or reg in ("所有権", "")) and any(STRICT_CO.search(norm(l.text)) for l in bl):
+        prefer = "uketsuke"
+        nm = next(clean_name(norm(l.text))[:30] for l in bl if STRICT_CO.search(norm(l.text)))
+        r = Row(owner=nm, conf="低", note="台帳の所有者欄の候補")
+    if r is None:
+        return None
+    r.date, others = _pick_dates(bl, prefer)
+    if others:
+        r.note = (r.note + " " if r.note else "") + "ほかの日付: " + others
+    if not r.date:
+        r.flags.append("日付を読み取れない")
+    if fk:
+        r.meta["region_kind"] = fk
+    r.source = f"{pg.doc_type} {pg.pid}"
+    r.page = pg.pid
+    r.box = tuple(int(v) for v in box)
+    if order_no:
+        r.meta["order"] = str(order_no)         # 読む順(右上→左下)の通し番号。順位番号の代わりに内部で持つ
+    r.flags.append("旧登記簿/台帳の自動読取(罫線で囲まれた1記載=1行)。画像と照合")
+    if pg.note.startswith("地番の候補が複数"):
+        r.flags.append(pg.note)
+    elif pg.parcel_guess:
+        r.flags.append("地番がページから読めず、前のページから推測")
+    if min(l.conf for l in bl) < 0.5:
+        r.flags.append("OCR信頼度が低い行を含む")
+    if not (r.chimoku or r.split or r.merge or r.kanchi or r.owner or r.hyoji
+            or r.meta.get("split_targets") or r.meta.get("split_from")):
+        r.meta["skip"] = True          # 表の列に入る内容が読めていない: 転記表には出さず、AI相談の候補にする
+        r.note = (r.note + " " if r.note else "") + "読み取れず(" + t[:30] + ")"
+    return r
+
+
 def parse_old_pages(pages: List[Page], number: str) -> List[Row]:
     """旧登記簿・土地台帳。罫線で囲まれた1記載につき1行(複数の日付があっても1行)。"""
     rows: List[Row] = []
@@ -267,113 +428,12 @@ def parse_old_pages(pages: List[Page], number: str) -> List[Row]:
         if not lines:
             continue
         is_dai = pg.doc_type == DOC_DAICHO
-        cells = []
-        try:
-            cells = page_cells(pg, lines)
-        except Exception:
-            cells = []
-        units = []          # (行の集まり, 範囲, 区分, 順位, 領域, 原因の指定)
-        seq = {}
-        if pg.cells is not None:                # 利用者が切り分けを直したページ: その範囲をそのまま使う
-            for i, c in enumerate(pg.cells, 1):
-                box = tuple(int(v) for v in c["box"])
-                bl = [l for l in lines if box[0] <= (l.x0 + l.x1) / 2 < box[2] and box[1] <= (l.y0 + l.y1) / 2 < box[3]]
-                if bl:
-                    units.append((bl, box, "", i, "", c.get("kind", "")))
-        else:
-            for box, sct, n, reg, ink in cells:
-                bl = [l for l in lines if box[0] <= (l.x0 + l.x1) / 2 < box[2] and box[1] <= (l.y0 + l.y1) / 2 < box[3]]
-                if bl:
-                    seq[sct] = seq.get(sct, 0) + 1               # 文字のあるマスだけ数える(読む順)
-                    units.append((bl, tuple(box), sct, seq[sct], reg, ""))
-            if len(units) < 3:                      # マスが見つからない・少なすぎる: 従来どおり横罫線の帯で区切る
-                units = []
-                for (y0, y1) in _bands(pg, lines):
-                    bl = [l for l in lines if y0 <= (l.y0 + l.y1) / 2 < y1]
-                    if bl:
-                        box = (min(l.x0 for l in bl) - 60, max(y0, min(l.y0 for l in bl) - 30),
-                               max(l.x1 for l in bl) + 60, min(y1 if y1 < 10 ** 6 else 10 ** 9, max(l.y1 for l in bl) + 30))
-                        units.append((bl, box, "", 0, "", ""))
-        for bl, box, sct, order_no, reg, fk in units:
-            t = to_new_chars("".join(norm(l.text) for l in bl))
-            r = None
-            prefer = "genin"
-            if fk in ("対象外", "所在", "地番"):
-                continue                        # 転記しない範囲、またはページの所在・地番(行にはしない)
-            if sct in (SEC_OTSU, SEC_OTHER):
-                continue                        # 乙・丙・丁・戊区(所有権以外)は転記しない
-            if "法務省令" in t and "移記" in t:        # 様式変更に伴う移記の記載は転記しない
-                continue
-            if want(fk, "分筆", "分筆" in t):
-                head = t.split("分筆")[0]
-                ps = [p for p, _ in find_parcels(head)]
-                r = Row(conf="低")
-                if "から分筆" in t and ps:
-                    r.meta["split_from"] = ps[0]
-                elif ps:
-                    r.meta["split_targets"] = ps
-                else:
-                    r.flags.append("分筆の地番を読み取れない")
-            elif want(fk, "合筆", "合筆" in t):
-                ps = [p for p, _ in find_parcels(t.split("合筆")[0])]
-                r = Row(merge=(SEP.join(ps) + "を") if ps else "", conf="低", meta={"merge_in": ps})
-                if not ps:
-                    r.flags.append("合筆の地番を読み取れない")
-            elif want(fk, "換地処分", "換地" in t):
-                r = Row(kanchi=t[:40], conf="低")
-            elif want(fk, "地目変更", "地目" in t and re.search(CH_RE, t)):
-                m = re.findall(CH_RE, t.split("地目")[-1]) or re.findall(CH_RE, t)
-                r = Row(chimoku=m[-1] if m else "", conf="低")
-                if not m:
-                    r.flags.append("地目を読み取れない")
-            elif want(fk, "所有権移転",
-                      (re.search(r"所有権(移転|保存)|所有者|買収|売買|相続", t)
-                       or (sct == SEC_KOU and any(STRICT_CO.search(norm(l.text)) for l in bl)))
-                      and (not is_dai or sct == SEC_KOU or reg == "所有権")):
-                prefer = "uketsuke"
-                nm = ""
-                for rx in (STRICT_CO, CO_RE):          # まず会社名・団体名らしい行、なければ広く
-                    for l in bl:
-                        if rx.search(l.text) and len(norm(l.text)) >= 4 and not re.search(r"所有権|原因|受付", l.text):
-                            nm = clean_name(re.sub(r"^所有者", "", norm(l.text)))
-                            break
-                    if nm:
-                        break
-                r = Row(owner=nm, conf="低")
-                if not nm:
-                    r.flags.append("所有者名を読み取れない(手書きの可能性)")
-            elif fk == "表示変更":
-                r = Row(hyoji=t[:40], conf="低")
-            elif not fk and is_dai and (sct == SEC_KOU or reg in ("所有権", "")) and any(STRICT_CO.search(norm(l.text)) for l in bl):
-                prefer = "uketsuke"
-                nm = next(clean_name(norm(l.text))[:30] for l in bl if STRICT_CO.search(norm(l.text)))
-                r = Row(owner=nm, conf="低", note="台帳の所有者欄の候補")
-            if r is None:
-                continue
-            r.date, others = _pick_dates(bl, prefer)
-            if others:
-                r.note = (r.note + " " if r.note else "") + "ほかの日付: " + others
-            if not r.date:
-                r.flags.append("日付を読み取れない")
-            if fk:
-                r.meta["region_kind"] = fk
-            r.source = f"{pg.doc_type} {pg.pid}"
-            r.page = pg.pid
-            r.box = tuple(int(v) for v in box)
-            if order_no:
-                r.meta["order"] = str(order_no)         # 読む順(右上→左下)の通し番号。順位番号の代わりに内部で持つ
-            r.flags.append("旧登記簿/台帳の自動読取(罫線で囲まれた1記載=1行)。画像と照合")
-            if pg.note.startswith("地番の候補が複数"):
-                r.flags.append(pg.note)
-            elif pg.parcel_guess:
-                r.flags.append("地番がページから読めず、前のページから推測")
-            if min(l.conf for l in bl) < 0.5:
-                r.flags.append("OCR信頼度が低い行を含む")
-            if not (r.chimoku or r.split or r.merge or r.kanchi or r.owner or r.hyoji
-                    or r.meta.get("split_targets") or r.meta.get("split_from")):
-                r.meta["skip"] = True          # 表の列に入る内容が読めていない: 転記表には出さず、AI相談の候補にする
-                r.note = (r.note + " " if r.note else "") + "読み取れず(" + t[:30] + ")"
-            rows.append(r)
+        for bl, box, sct, order_no, reg, fk, vals in page_units(pg, lines):
+            r = unit_row(pg, bl, box, sct, order_no, reg, fk, is_dai)
+            if vals and fk not in ("対象外", "所在", "地番"):
+                r = apply_vals(pg, r, vals, box, order_no, fk, bl)
+            if r is not None:
+                rows.append(r)
     return rows
 
 

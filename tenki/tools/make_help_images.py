@@ -276,7 +276,7 @@ def part_shots(app, img, boxes):
     cards = [w for w in walk(app) if isinstance(w, Card)]
     fix = find(app, "地番を修正…")
     c = rect(cards[0])
-    grab(app, "parcel", c, [(1, rect(app.plist), "r"), (2, rect(app.addr), "tr"), (3, rect(fix), "tr")])
+    grab(app, "parcel", c, [(1, rect(app.plist), "r"), (2, rect(fix), "tr")])
     app.geometry(size)
     pump(app, 0.8)
     # 転記表の行
@@ -410,10 +410,10 @@ def review_shot(app, top, new_toplevels):
     w._commit()
     w.sel = 0
     w.tv.selection_set("0")
-    w.kind.set("自動")
     pump(app, 0.8)
+    tvr = rect(w.tv)
     grab(app, "review", window_area(app), [
-        (1, rect(w.tv), "tr"), (2, rect(w.kind), "t"), (3, rect(w.btn_add), "t"),
+        (1, tvr, "tr"), (2, (tvr[0] + 44, tvr[1], tvr[0] + 174, tvr[1] + 50), "t"), (3, rect(w.btn_add), "t"),
         (4, rect(find(w, "選んだ範囲を読み直す")), "tl"), (5, rect(find(w, "転記表に反映")), "tr"),
         (6, rect(w.cv), "tr")])
     app.tabs.select(1, animate=False)
@@ -422,8 +422,8 @@ def review_shot(app, top, new_toplevels):
 
 
 # ------------------------------------------------------------------ 注釈と図
-MAIN_MARKS = [(236, 13), (112, 66), (885, 52), (1318, 52), (88, 842), (60, 300),
-              (540, 145), (1190, 142), (580, 245), (200, 600), (960, 600)]
+MAIN_MARKS = [(236, 13), (112, 66), (935, 42), (1346, 78), (535, 118), (60, 300),
+              (228, 97), (1190, 142), (600, 246), (200, 600), (960, 600)]
 def annotate():
     im = Image.open(OUT / "main_plain.png").convert("RGB")
     d = ImageDraw.Draw(im)

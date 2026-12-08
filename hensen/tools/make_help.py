@@ -201,6 +201,28 @@ def main():
         r = (tag["x"] - 4, tag["y"] - 2, tag["x"] + tag["width"] + 4, tag["y"] + tag["height"] + 2)
         shot(pg3, "pages", (a[0], a[1], a[2], r[3] + 60), [(1, r, "b")])
 
+        # 自由文字: 「文字を追加」→図をクリック→ドラッグで動かす。表で枠・下線・行確保を切り替える
+        pgf = fresh(1280, 800)
+        load(pgf)
+        pgf.click("#btnText")
+        b0 = rect(pgf, "#pages [data-e='boxes:0']")
+        pgf.mouse.click(b0[0] - 200, b0[1] + 2)
+        pgf.wait_for_timeout(300)
+        pgf.keyboard.type("見本町一丁目")
+        pgf.keyboard.press("Enter")
+        pgf.wait_for_timeout(200)
+        pgf.evaluate("tblNow='texts';tabNow='data';drawPanel()")
+        pgf.check("input[data-c=under]")
+        pgf.check("input[data-c=frame]")
+        pgf.wait_for_timeout(300)
+        te = rect(pgf, "#pages text[data-e='texts:0']")
+        panel = rect(pgf, "#panel")
+        shot(pgf, "free_text", None, [
+            (1, rect(pgf, "#btnText"), "b"),
+            (2, (te[0] - 10, te[1] - 6, te[2] + 10, te[3] + 6), "t"),
+            (3, rect(pgf, ".tblwrap.data"), "tr"),
+        ])
+
         # 保存
         pg4 = fresh()
         load(pg4)
