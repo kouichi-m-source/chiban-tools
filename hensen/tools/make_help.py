@@ -167,11 +167,13 @@ def main():
 
         # 表示設定
         tab(pg2, "set")
+        pg2.set_viewport_size({"width": 1180, "height": 1000})
         grp = pg2.locator("#tabbody .grp").first
         grp.scroll_into_view_if_needed()
         g = rect(pg2, "#tabbody .grp")
-        shot(pg2, "look", (panel[0], g[1] - 8, panel[2], min(760, g[3] + 8)), [
+        shot(pg2, "look", (panel[0], g[1] - 8, panel[2], min(1000, g[3] + 8)), [
             (1, rect(pg2, "[data-lookrst]"), "l"), (2, rect(pg2, "#rstLook"), "r")])
+        pg2.set_viewport_size({"width": 1180, "height": 760})
         h = pg2.locator("#tabbody .grp", has=pg2.locator("h3", has_text="所有者の日付表記"))
         h.evaluate("e=>e.scrollIntoView({block:'start'})")
         pg2.wait_for_timeout(200)
@@ -201,7 +203,7 @@ def main():
         r = (tag["x"] - 4, tag["y"] - 2, tag["x"] + tag["width"] + 4, tag["y"] + tag["height"] + 2)
         shot(pg3, "pages", (a[0], a[1], a[2], r[3] + 60), [(1, r, "b")])
 
-        # 自由文字: 「文字を追加」→図をクリック→ドラッグで動かす。表で枠・下線・行確保を切り替える
+        # 自由文字: 「文字を追加」→図をクリック→ドラッグで動かす。表で枠・線・行確保を切り替える
         pgf = fresh(1280, 800)
         load(pgf)
         pgf.click("#btnText")
@@ -212,7 +214,7 @@ def main():
         pgf.keyboard.press("Enter")
         pgf.wait_for_timeout(200)
         pgf.evaluate("tblNow='texts';tabNow='data';drawPanel()")
-        pgf.check("input[data-c=under]")
+        pgf.select_option("select[data-c=line]", "bot")
         pgf.check("input[data-c=frame]")
         pgf.wait_for_timeout(300)
         te = rect(pgf, "#pages text[data-e='texts:0']")
