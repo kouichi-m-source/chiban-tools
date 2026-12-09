@@ -316,7 +316,6 @@ class App(tk.Tk):
         fm.add_command(label="資料をフォルダごと追加して読み取る…", command=self.pick_dir)
         fm.add_command(label="AI相談セットを出力", command=self.make_sets)
         fm.add_command(label="AIの回答を取り込む…", command=self.import_answer)
-        fm.add_command(label="切り分けの訓練セットを出力…", command=self.export_training)
         fm.add_command(label="転記表Excelを出力…", command=self.export)
         fm.add_separator()
         fm.add_command(label="新規", command=self.file_new)
@@ -483,8 +482,7 @@ class App(tk.Tk):
         DropButton(acts, "保存", [("上書き保存  (Ctrl+S)", self.file_save),
                                 ("名前を付けて保存…", self.file_save_as)], idle).pack(side="left", padx=(6, 0))
         DropButton(acts, "AI相談", [("AI相談セットを出力", self.make_sets),
-                                  ("AIの回答を取り込む…", self.import_answer),
-                                  ("切り分けの訓練セットを出力…", self.export_training)], idle).pack(side="left", padx=6)
+                                  ("AIの回答を取り込む…", self.import_answer)], idle).pack(side="left", padx=6)
         RoundButton(acts, "転記表Excel出力", self.export).pack(side="left")
         self.busy = BusyBar(acts)                      # 読み込み中だけボタンの位置に重ねる
         # 同じ行の右隣: 2つの画面を切り替える(いま選んでいる側が札で分かり、切り替えると画面が横へ滑る)。ボタン同士より広く空ける
@@ -1122,33 +1120,6 @@ class App(tk.Tk):
         "  ・回答は「AIの回答を取り込む」の貼り付け欄に貼る(answer.txt に貼って保存しておき、\n"
         "    「テキストファイルから」で読み込んでもよい)\n"
         "  ・取り込んだ回答は確度「中」まで。画像と見比べて、「高」を選んで保存すると確定する")
-
-    def export_training(self):
-        """枠を直したページについて、自動の枠との違いを書き出す(会話でClaudeに見せて、切り分けの規則を直すため)。"""
-        from tenkihyo import training
-        if self._blocked():
-            return
-        if not training.edited_pages(self.pj.pages):
-            messagebox.showinfo("切り分けの訓練セット", "枠を直したページ(OCR読み取り結果確認で「修正済」)がありません。\n"
-                                "OCR読み取り結果確認で枠を直してから出力してください。")
-            return
-        d = filedialog.askdirectory(title="訓練セットを作る場所を選ぶ")
-        if not d:
-            return
-        try:
-            r = training.write_set(self.pj.pages, d)
-        except Exception as e:
-            with open(LOG, "a", encoding="utf-8") as lf:
-                lf.write(traceback.format_exc() + "\n")
-            messagebox.showerror("切り分けの訓練セット", f"書き出せませんでした: {e}")
-            return
-        self.status.set(f"訓練セットを書き出しました({r['pages']}ページ)。フォルダの report.txt と page*.png を会話に貼ってください")
-        messagebox.showinfo("切り分けの訓練セット", f"{r['pages']}ページを書き出しました。\n{r['dir']}\n\n"
-                            "report.txt と page*.png をClaudeとの会話に貼ってください。実在の情報が写るので、リポジトリには入れないでください。")
-        try:
-            os.startfile(r["dir"])
-        except Exception:
-            pass
 
     def make_sets(self):
         if self._blocked():
