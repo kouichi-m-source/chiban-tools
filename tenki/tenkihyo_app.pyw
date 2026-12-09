@@ -661,6 +661,8 @@ class App(tk.Tk):
                             f"未読領域 {sum(1 for s in self.pj.spots if not s.rid)}箇所")
             self._fill_parcels()
             self._fill_spots()
+            if getattr(self, "review", None) is not None:
+                self.review.refresh()                   # 読み取り結果確認の一覧・画像も、札を切り替えなくても出す
         self._run_bg(lambda: self.pj.add_files(paths, self._progress), done)
 
     def reset(self):
