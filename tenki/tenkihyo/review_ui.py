@@ -10,12 +10,136 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 from . import review
+from .imgview import ImageCanvas
 from .model import CELL_KINDS, DOC_TYPES
 from .parse_old import FIELD_NAMES
 from .widgets import RoundButton, RoundToggle
 
 AUTO = "自動"
 BOX_COLORS = ("#1F6FEB", "#D9480F")           # 通常 / 選択中
+
+
+class RegionView(ImageCanvas):
+    """ページ画像と切り分けの枠。枠の追加(「範囲を追加」を入れてからドラッグ)・選択・右クリックのメニュー。
+    メイン画面と別ウインドウで同じ部品を使い、枠の一覧(regions)と選択(sel)は OcrReview のものを共有する。"""
+
+    def __init__(self, parent, owner, popup=False):
+        super().__init__(parent)
+        self.owner, self.popup = owner, popup
+        self.adding = tk.BooleanVar(self, False)
+        self.btn_add = None                      # 「範囲を追加」のボタン(作った側が入れる)
+        self._drag0 = None
+
+    def set_adding(self, on):
+        self.adding.set(on)
+        if self.btn_add is not None:
+            self.btn_add._on = bool(on)
+            self.btn_add._draw()
+        self.cv.configure(cursor="crosshair" if on else "")
+
+    def mode_changed(self):
+        self.cv.configure(cursor="crosshair" if self.adding.get() else "")
+
+    def overlay(self):
+        o = self.owner
+        for i, r in enumerate(o.regions):
+            x0, y0, x1, y1 = [v * self.scale for v in r["box"]]
+            on = i == o.sel
+            self.cv.create_rectangle(x0, y0, x1, y1, outline=BOX_COLORS[on], width=4 if on else 2)
+            self.cv.create_text(x0 + 6, y0 + 4, anchor="nw", text=str(i + 1), fill=BOX_COLORS[on],
+                                font=("TkDefaultFont", 14, "bold"))
+
+    def press(self, x, y, e):
+        if self.adding.get():
+            self._drag0 = (self.cv.canvasx(e.x), self.cv.canvasy(e.y))
+            return
+        self._drag0 = None
+        hit = self.owner.hit(x, y)                    # 画像の移動はしない(ホイールで拡大縮小、スクロールバーで移動)
+        if hit is not None:
+            self.owner.select_region(hit)
+
+    def move(self, x, y, e):
+        if self._drag0:
+            self.cv.delete("new")
+            self.cv.create_rectangle(*self._drag0, self.cv.canvasx(e.x), self.cv.canvasy(e.y),
+                                     outline="#2B9348", width=3, dash=(6, 3), tags="new")
+
+    def release(self, x, y, e):
+        if not self._drag0:
+            return
+        (ax, ay), bx, by = self._drag0, self.cv.canvasx(e.x), self.cv.canvasy(e.y)
+        self._drag0 = None
+        self.cv.delete("new")
+        W, H = self.im.size
+        x0, x1 = sorted((ax / self.scale, bx / self.scale))
+        y0, y1 = sorted((ay / self.scale, by / self.scale))
+        box = [max(0, int(x0)), max(0, int(y0)), min(W, int(x1)), min(H, int(y1))]
+        if box[2] - box[0] < 20 or box[3] - box[1] < 20:
+            return
+        self.owner.add_region(box)
+
+    def context(self, x, y, e):
+        o = self.owner
+        hit = o.hit(x, y)
+        if hit is not None:
+            o.select_region(hit)
+        m = tk.Menu(self, tearoff=0)
+        if hit is not None:
+            m.add_command(label=f"範囲 {hit + 1} を読み直す", command=o.reread_region)
+            m.add_command(label=f"範囲 {hit + 1} を削除", command=o.delete_region)
+            m.add_separator()
+        if not self.popup:
+            m.add_command(label="別ウインドウで開く(範囲の追加などもできます)", command=o.open_window)
+        else:
+            m.add_command(label="全体を表示", command=self.fit)
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+
+class ReviewWindow(tk.Toplevel):
+    """OCR読み取り結果確認の画像を別ウインドウで開く。範囲の追加・削除・読み直し・回転ができる(メイン画面と同じ枠を共有)。"""
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.geometry("1150x850")
+        self.view = RegionView(self, owner, popup=True)
+        o = owner
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", padx=6, pady=(6, 2))
+        self.btn_add = RoundToggle(bar, "範囲を追加(画像をドラッグ)", self.view.adding, self.view.mode_changed)
+        self.btn_add.pack(side="left")
+        self.view.btn_add = self.btn_add
+        RoundButton(bar, "選んだ範囲を読み直す", o.reread_region).pack(side="left", padx=(4, 0))
+        RoundButton(bar, "選んだ範囲を削除", o.delete_region, tone="red").pack(side="left", padx=(4, 0))
+        bar2 = ttk.Frame(self)
+        bar2.pack(fill="x", padx=6, pady=(0, 4))
+        RoundButton(bar2, "左に回す", lambda: o.rotate(-90)).pack(side="left")
+        RoundButton(bar2, "右に回す", lambda: o.rotate(90)).pack(side="left", padx=(4, 0))
+        RoundButton(bar2, "このページを読み直す", o.reread_page).pack(side="left", padx=(4, 12))
+        RoundButton(bar2, "全体を表示", self.view.fit).pack(side="left")
+        ttk.Label(self, text="ホイールで拡大縮小 / スクロールバーで移動 / 「範囲を追加」を押してからドラッグで囲む / 右クリックで範囲のメニュー",
+                  foreground="#555").pack(side="bottom", fill="x", padx=6, pady=2)
+        self.view.pack(fill="both", expand=True, padx=6, pady=(0, 2))
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.sync()
+
+    def sync(self):
+        """メイン画面で開いているページに合わせる。"""
+        o = self.owner
+        pg = o.page
+        self.title("OCR読み取り結果確認(別ウインドウ)" + (f" - {Path(pg.file).name} {pg.index}頁" if pg else ""))
+        if o.im is not None:
+            self.view.set_image(o.im)
+        else:
+            self.view.clear()
+
+    def close(self):
+        if self in self.owner.windows:
+            self.owner.windows.remove(self)
+        self.destroy()
 
 
 class OcrReview(ttk.Frame):
@@ -26,8 +150,7 @@ class OcrReview(ttk.Frame):
         self.regions = []
         self.sel = None                       # 選択中の範囲の番号(0始まり)
         self.im = None
-        self.scale = 1.0
-        self._drag0 = None
+        self.windows = []                     # 別ウインドウで開いている画像
         self._edit = None                     # 表の中で編集中の部品
         self._build()
         self.fill_tree()
@@ -45,7 +168,9 @@ class OcrReview(ttk.Frame):
             self.show_page(cur, keep_sel=True)
         else:
             self.pid, self.im = None, None
-            self.cv.delete("all")
+            self.view.clear()
+            for w in self.windows:
+                w.sync()
             self.tv.delete(*self.tv.get_children())
             self._select_first()
 
@@ -65,9 +190,12 @@ class OcrReview(ttk.Frame):
 
         right = ttk.Frame(body)
         body.add(right, weight=1)
+        # 上(表)と下(ボタン+画像)の境目はドラッグで動かせる(高さを変えられる)
+        vp = ttk.PanedWindow(right, orient="vertical")
+        vp.pack(fill="both", expand=True)
         # --- 上: 読み取り結果
-        box = ttk.LabelFrame(right, text="読み取り結果(範囲ごと。行を選ぶと下の画像で枠が光ります)")
-        box.pack(fill="x")
+        box = ttk.LabelFrame(vp, text="読み取り結果(範囲ごと。行を選ぶと下の画像で枠が光ります)")
+        vp.add(box, weight=1)
         hd = ttk.Frame(box)                                     # 表の右上: この用紙の種類
         hd.pack(side="top", fill="x")
         self.dtype = ttk.Combobox(hd, values=DOC_TYPES, width=10, state="readonly")
@@ -75,7 +203,7 @@ class OcrReview(ttk.Frame):
         self.dtype.bind("<<ComboboxSelected>>", lambda e: self.set_doc_type())
         ttk.Label(hd, text="この用紙の種類").pack(side="right")
         self.cols = ["no", "kind", "conf", "text"] + [f"f{i}" for i in range(len(FIELD_NAMES))] + ["how"]
-        self.tv = ttk.Treeview(box, columns=self.cols, show="headings", height=7, selectmode="browse")
+        self.tv = ttk.Treeview(box, columns=self.cols, show="headings", height=5, selectmode="browse")
         heads = [("番号", 44), ("原因(押して選ぶ)", 130), ("確度", 52), ("読み取り文字(ダブルクリックで直す)", 330)]
         heads += [(n, 110) for n in FIELD_NAMES] + [("扱い", 230)]
         for c, (t, w) in zip(self.cols, heads):
@@ -86,49 +214,35 @@ class OcrReview(ttk.Frame):
         self.tv.configure(xscrollcommand=sx.set, yscrollcommand=sv.set)
         sv.pack(side="right", fill="y")
         sx.pack(side="bottom", fill="x")
-        self.tv.pack(fill="x")
+        self.tv.pack(fill="both", expand=True)
         self.tv.bind("<<TreeviewSelect>>", self._tv_select)
         self.tv.bind("<ButtonRelease-1>", self._tv_click)
         self.tv.bind("<Double-1>", self._tv_dclick)
         self.tv.bind("<MouseWheel>", lambda e: self._end_edit())
-        # --- 中: 操作
-        bar = ttk.Frame(right)
+        # --- 下: 操作のボタンと、ページ画像
+        low = ttk.Frame(vp)
+        vp.add(low, weight=3)
+        # 上段: 範囲の操作 / 下段: 向きとページ全体の読み直し(「転記表に反映」は上部のボタン)
+        bar = ttk.Frame(low)
         bar.pack(fill="x", pady=(6, 2))
-        RoundButton(bar, "左に回す", lambda: self.rotate(-90)).pack(side="left")
-        RoundButton(bar, "右に回す", lambda: self.rotate(90)).pack(side="left", padx=(4, 12))
-        self.adding = tk.BooleanVar(self, False)
-        self.btn_add = RoundToggle(bar, "範囲を追加(画像をドラッグ)", self.adding, self._mode)
+        self.view = RegionView(low, self)
+        self.btn_add = RoundToggle(bar, "範囲を追加(画像をドラッグ)", self.view.adding, self.view.mode_changed)
         self.btn_add.pack(side="left")
-        RoundButton(bar, "選んだ範囲を削除", self.delete_region).pack(side="left", padx=(4, 0))
-        RoundButton(bar, "自動の切り分けに戻す", self.reset_regions).pack(side="left", padx=(4, 12))
-        bar2 = ttk.Frame(right)
+        self.view.btn_add = self.btn_add
+        RoundButton(bar, "選んだ範囲を読み直す", self.reread_region).pack(side="left", padx=(4, 0))
+        RoundButton(bar, "選んだ範囲を削除", self.delete_region, tone="red").pack(side="left", padx=(4, 0))
+        bar2 = ttk.Frame(low)
         bar2.pack(fill="x", pady=(0, 2))
-        RoundButton(bar2, "選んだ範囲を読み直す", self.reread_region).pack(side="left")
-        RoundButton(bar2, "このページを読み直す", self.reread_page).pack(side="left", padx=(4, 12))
-        RoundButton(bar2, "転記表に反映", self.apply).pack(side="left")
-        self.note = ttk.Label(right, text="", foreground="#555")
+        RoundButton(bar2, "左に回す", lambda: self.rotate(-90)).pack(side="left")
+        RoundButton(bar2, "右に回す", lambda: self.rotate(90)).pack(side="left", padx=(4, 0))
+        RoundButton(bar2, "このページを読み直す", self.reread_page).pack(side="left", padx=(4, 0))
+        self.note = ttk.Label(low, text="", foreground="#555")
         self.note.pack(fill="x", anchor="w")
         self.note.bind("<Configure>", lambda e: self.note.configure(wraplength=max(300, e.width - 8)))
-        # --- 下: ページ画像
-        fr = ttk.Frame(right)
-        fr.pack(fill="both", expand=True, pady=(2, 0))
-        self.cv = tk.Canvas(fr, bg="#444", highlightthickness=0)
-        cx = ttk.Scrollbar(fr, orient="horizontal", command=self.cv.xview)
-        cy = ttk.Scrollbar(fr, orient="vertical", command=self.cv.yview)
-        self.cv.configure(xscrollcommand=cx.set, yscrollcommand=cy.set)
-        cy.pack(side="right", fill="y")
-        cx.pack(side="bottom", fill="x")
-        self.cv.pack(fill="both", expand=True)
-        self.cv.bind("<ButtonPress-1>", self._press)
-        self.cv.bind("<B1-Motion>", self._move)
-        self.cv.bind("<ButtonRelease-1>", self._release)
-        self.cv.bind("<MouseWheel>", lambda e: self.zoom(1.15 if e.delta > 0 else 1 / 1.15))
-        self.cv.bind("<Button-4>", lambda e: self.zoom(1.15))
-        self.cv.bind("<Button-5>", lambda e: self.zoom(1 / 1.15))
-        self.cv.bind("<Configure>", lambda e: self._redraw_if_fit())
-        self.fit_mode = True
-        self.status = ttk.Label(right, text="ホイールで拡大縮小 / スクロールバーで移動 / 「範囲を追加」を押してからドラッグで囲む")
-        self.status.pack(fill="x", anchor="w")
+        self.status = ttk.Label(low, text="ホイールで拡大縮小 / スクロールバーで移動 / 「範囲を追加」を押してからドラッグで囲む / 右クリックで別ウインドウ")
+        self.status.pack(side="bottom", fill="x", anchor="w")
+        self.view.pack(fill="both", expand=True, pady=(2, 0))
+        self.cv = self.view.cv
 
     # ------------------------------------------------------------ 一覧
     def fill_tree(self):
@@ -172,16 +286,16 @@ class OcrReview(ttk.Frame):
         self.regions = review.current_regions(pg)
         if not keep_sel:
             self.sel = None
-        self.fit_mode = True
-        self.fit()
+        self.view.set_image(self.im)
+        for w in self.windows:
+            w.sync()
         self.fill_table()
         self.dtype.set(pg.doc_type)
-        if review.uses_cells(pg):
-            self.note.configure(text="用紙の種類は自動で判定した結果です(表の右上の「この用紙の種類」で直せます)。「原因」は、読み取った情報が何かの指定です"
-                                     "(所在・地番・転記表の各欄。自動=中身から判定)。原因・読み取り文字・転記表の欄は、表の中で直接直せます。")
-        else:
-            self.note.configure(text=f"この用紙は「{pg.doc_type}」と判定されています。現行登記簿は表の罫線で自動的に読むため、切り分けは使いません。"
-                                     "旧登記簿・土地台帳の場合は、表の右上の「この用紙の種類」を直してください。")
+        t = ("用紙の種類は自動で判定した結果です(表の右上の「この用紙の種類」で直せます)。「原因」は、読み取った情報が何かの指定です"
+             "(所在・地番・転記表の各欄。自動=中身から判定)。原因・読み取り文字・転記表の欄は、表の中で直接直せます。")
+        if pg.doc_type == "現行登記簿":
+            t += "現行登記簿は、自動のときは転記表の行にした範囲を枠で示します。枠を直した(追加・削除・原因の指定など)ページは、その枠から行を作り直します。"
+        self.note.configure(text=t)
 
     NF = len(FIELD_NAMES)
 
@@ -190,39 +304,34 @@ class OcrReview(ttk.Frame):
         self.tv.delete(*self.tv.get_children())
         if not pg:
             return
-        if review.uses_cells(pg):
-            try:
-                prev = review.region_previews(pg, self.regions)
-            except Exception:
-                prev = [({}, "")] * len(self.regions)
-            for i, r in enumerate(self.regions):
-                t, cf = review.region_text(pg, r["box"])
-                kind = r.get("kind") or ""
-                fields, how = prev[i] if i < len(prev) else ({}, "")
-                if kind in ("所在", "地番"):
-                    fv = [""] * self.NF                      # 値は「読み取り文字」の1枠だけ
-                elif kind == "対象外":
-                    fv = [""] * self.NF
-                else:
-                    fv = [fields.get(n, "") for n in FIELD_NAMES]
-                if kind:
-                    kl = kind
-                else:
-                    det = [n for n in fields if n != "変更年月日"]
-                    kl = f"{AUTO}({det[0]})" if det else AUTO
-                self.tv.insert("", "end", iid=str(i), values=(
-                    i + 1, kl, f"{int(cf * 100)}%" if t else "-", t or "(読み取れた文字なし)", *fv, how))
-        else:
-            ls = sorted(review._merge_lines(pg), key=lambda l: (l.y0, l.x0))
-            self.tv.insert("", "end", iid="0", values=(1, "-", f"{int(min((l.conf for l in ls), default=0) * 100)}%",
-                           " ".join(l.text for l in ls) or "(読み取れた文字なし)", *([""] * self.NF), "表の罫線で自動的に読みます"))
+        try:
+            prev = review.region_previews(pg, self.regions)
+        except Exception:
+            prev = [({}, "")] * len(self.regions)
+        for i, r in enumerate(self.regions):
+            t, cf = review.region_text(pg, r["box"])
+            kind = r.get("kind") or ""
+            fields, how = prev[i] if i < len(prev) else ({}, "")
+            if kind in ("所在", "地番"):
+                fv = [""] * self.NF                      # 値は「読み取り文字」の1枠だけ
+            elif kind == "対象外":
+                fv = [""] * self.NF
+            else:
+                fv = [fields.get(n, "") for n in FIELD_NAMES]
+            if kind:
+                kl = kind
+            else:
+                det = [n for n in fields if n != "変更年月日"]
+                kl = f"{AUTO}({det[0]})" if det else AUTO
+            self.tv.insert("", "end", iid=str(i), values=(
+                i + 1, kl, f"{int(cf * 100)}%" if t else "-", t or "(読み取れた文字なし)", *fv, how))
         if self.sel is not None and self.tv.exists(str(self.sel)):
             self.tv.selection_set(str(self.sel))
 
     def _tv_select(self, _=None):
         self._end_edit()
         s = self.tv.selection()
-        self.sel = int(s[0]) if s and review.uses_cells(self.page) else None
+        self.sel = int(s[0]) if s else None
         self.draw()
 
     # ------------------------------------------------------------ 表の中での直接編集
@@ -236,7 +345,7 @@ class OcrReview(ttk.Frame):
 
     def _cell_at(self, e):
         pg = self.page
-        if not pg or not review.uses_cells(pg) or self.tv.identify_region(e.x, e.y) != "cell":
+        if not pg or self.tv.identify_region(e.x, e.y) != "cell":
             return None
         row = self.tv.identify_row(e.y)
         if not row:
@@ -344,84 +453,12 @@ class OcrReview(ttk.Frame):
         self.app._run_bg(lambda: self.pj.set_page(pid, doc_type=v), done)
 
     # ------------------------------------------------------------ 画像と枠
-    def set_scale(self, s):
-        self.scale = max(0.05, min(s, 6.0))
-        self.draw()
-
-    def zoom(self, k):
-        self.fit_mode = False
-        self.set_scale(self.scale * k)
-
-    def fit(self):
-        if not self.im:
-            return
-        W, H = max(1, self.cv.winfo_width()), max(1, self.cv.winfo_height())
-        self.set_scale(min(W / self.im.size[0], H / self.im.size[1]))
-
-    def _redraw_if_fit(self):
-        if self.fit_mode:
-            self.fit()
-
     def draw(self):
-        if not self.im:
-            return
-        w, h = int(self.im.size[0] * self.scale), int(self.im.size[1] * self.scale)
-        im = self.im.resize((max(1, w), max(1, h)), Image.LANCZOS if self.scale < 1 else Image.BICUBIC)
-        self.tk_im = ImageTk.PhotoImage(im)
-        self.cv.delete("all")
-        self.cv.create_image(0, 0, anchor="nw", image=self.tk_im)
-        self.cv.configure(scrollregion=(0, 0, w, h))
-        if review.uses_cells(self.page):
-            for i, r in enumerate(self.regions):
-                x0, y0, x1, y1 = [v * self.scale for v in r["box"]]
-                on = i == self.sel
-                self.cv.create_rectangle(x0, y0, x1, y1, outline=BOX_COLORS[on], width=4 if on else 2)
-                self.cv.create_text(x0 + 6, y0 + 4, anchor="nw", text=str(i + 1), fill=BOX_COLORS[on],
-                                    font=("TkDefaultFont", 14, "bold"))
+        self.view.refresh()
+        for w in self.windows:
+            w.view.refresh()
 
-    def _mode(self):
-        if self.adding.get() and self.page and not review.uses_cells(self.page):
-            self.adding.set(False)
-            self.btn_add._on = False
-            self.btn_add._draw()
-            messagebox.showinfo("範囲を追加", f"この用紙は「{self.page.doc_type}」と判定されています。現行登記簿は表の罫線で自動的に読むので、"
-                                "範囲は使いません。旧登記簿・土地台帳なら、表の右上の「この用紙の種類」を直してください。", parent=self)
-        self.cv.configure(cursor="crosshair" if self.adding.get() else "")
-
-    def _press(self, e):
-        x, y = self.cv.canvasx(e.x), self.cv.canvasy(e.y)
-        if self.adding.get() and review.uses_cells(self.page):
-            self._drag0 = (x, y)
-            return
-        self._drag0 = None
-        hit = self._hit(x / self.scale, y / self.scale)       # 画像の移動はしない(ホイールで拡大縮小、スクロールバーで移動)
-        if hit is not None and review.uses_cells(self.page):
-            self.sel = hit
-            self.tv.selection_set(str(hit))
-
-    def _move(self, e):
-        if self._drag0:
-            self.cv.delete("new")
-            self.cv.create_rectangle(*self._drag0, self.cv.canvasx(e.x), self.cv.canvasy(e.y),
-                                     outline="#2B9348", width=3, dash=(6, 3), tags="new")
-
-    def _release(self, e):
-        if not self._drag0:
-            return
-        (ax, ay), bx, by = self._drag0, self.cv.canvasx(e.x), self.cv.canvasy(e.y)
-        self._drag0 = None
-        self.cv.delete("new")
-        W, H = self.im.size
-        x0, x1 = sorted((ax / self.scale, bx / self.scale))
-        y0, y1 = sorted((ay / self.scale, by / self.scale))
-        box = [max(0, int(x0)), max(0, int(y0)), min(W, int(x1)), min(H, int(y1))]
-        if box[2] - box[0] < 20 or box[3] - box[1] < 20:
-            return
-        self.regions.append({"box": box, "kind": ""})
-        self.sel = len(self.regions) - 1
-        self._commit()
-
-    def _hit(self, x, y):
+    def hit(self, x, y):
         best, area = None, None
         for i, r in enumerate(self.regions):
             b = r["box"]
@@ -430,6 +467,24 @@ class OcrReview(ttk.Frame):
                 if area is None or a < area:
                     best, area = i, a
         return best
+
+    def select_region(self, i):
+        self.sel = i
+        self.tv.selection_set(str(i))
+        self.tv.see(str(i))
+        self.draw()
+
+    def add_region(self, box):
+        self.regions.append({"box": box, "kind": ""})
+        self.sel = len(self.regions) - 1
+        self._commit()
+
+    def open_window(self):
+        """画像を別ウインドウで開く(何枚でも開ける)。"""
+        if not self.page:
+            return
+        w = ReviewWindow(self)
+        self.windows.append(w)
 
     # ------------------------------------------------------------ 操作
     def _commit(self):
@@ -448,25 +503,12 @@ class OcrReview(ttk.Frame):
 
     def delete_region(self):
         pg = self.page
-        if not pg or not review.uses_cells(pg) or self.sel is None:
+        if not pg or self.sel is None:
             messagebox.showinfo("OCR確認", "削除する範囲を、表か画像で選んでください。", parent=self)
             return
         del self.regions[self.sel]
         self.sel = None
         self._commit()
-
-    def reset_regions(self):
-        pg = self.page
-        if not pg or not review.uses_cells(pg):
-            return
-        if pg.cells is not None and not messagebox.askokcancel(
-                "自動の切り分けに戻す", "このページで直した切り分けと原因の指定を捨てて、自動の切り分けに戻します。",
-                parent=self):
-            return
-        self.pj.review_set_cells(self.pid, None)
-        self.sel = None
-        self.show_page(self.pid)
-        self.fill_tree_keep()
 
     def rotate(self, deg):
         pg = self.page
@@ -484,7 +526,7 @@ class OcrReview(ttk.Frame):
 
     def reread_region(self):
         pg = self.page
-        if not pg or not review.uses_cells(pg) or self.sel is None:
+        if not pg or self.sel is None:
             messagebox.showinfo("OCR確認", "読み直す範囲を、表か画像で選んでください。", parent=self)
             return
         if self.app._blocked():

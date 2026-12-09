@@ -350,6 +350,10 @@ class Project:
             i += 1
             pr("解析", i, n, f"現行登記簿 {key}")
             pc = parse_certificate(pgs)
+            edited = [p for p in pgs if p.cells is not None]       # 枠を直したページは、その枠から行を作り直す
+            if edited:
+                ids = {p.pid for p in edited}
+                pc.rows = [r for r in pc.rows if r.page not in ids] + parse_old_pages(edited, key)
             pc.number = key
             self.parcels[key] = pc
         for key, pgs in groups.items():

@@ -10,6 +10,7 @@ from .config import Settings
 from .ingest import rotate_page
 from .model import DOC_DAICHO, DOC_GENBO, DOC_OTHER, Line, Page
 from .ocr import KOTEN, LITE, Engine, EngineMissing
+from .parse_current import parse_certificate
 from .parse_old import (SEC_OTHER, SEC_OTSU, _merge_lines, apply_vals, page_cells, page_units, row_fields,
                         unit_row)
 from .textutil import find_parcels, norm_hyphen
@@ -17,13 +18,25 @@ from .wareki import kan_text_to_arabic, norm
 
 
 def uses_cells(page: Page) -> bool:
-    """切り分けを使うのは旧登記簿・土地台帳。現行登記簿は表の罫線で自動的に読む。"""
-    return page.doc_type != DOC_GENBO
+    """どの用紙でも切り分けの枠を出して、直せる。現行登記簿は、自動のときは転記表の行にした範囲を枠にして、
+    利用者が枠を直したページだけは、その枠から行を作り直す(旧登記簿・台帳と同じ)。"""
+    return True
+
+
+def _cert_rows(page: Page):
+    """現行登記簿のページから自動で作った転記表の行(範囲つき)。"""
+    try:
+        pc = parse_certificate([page])
+    except Exception:
+        return []
+    return [r for r in pc.rows if r.box and r.page == page.pid]
 
 
 def auto_regions(page: Page) -> List[dict]:
     """自動で見つけた切り分け [{"box": [x0,y0,x1,y1], "kind": ""}](読む順)。
     転記表の行を作るときと同じ切り分け(parse_old.page_units)なので、転記表編集の画面の四角と一致する。"""
+    if page.doc_type == DOC_GENBO:
+        return [{"box": [int(v) for v in r.box], "kind": ""} for r in _cert_rows(page)]
     lines = sorted(_merge_lines(page), key=lambda l: (l.y0, l.x0))
     try:
         units = page_units(page, lines)
@@ -35,6 +48,13 @@ def auto_regions(page: Page) -> List[dict]:
 def region_previews(page: Page, regions: List[dict]):
     """範囲ごとに [(転記表の欄の値 {欄名: 文字}, 扱い)] を返す。所在・地番・対象外は欄を持たない。
     扱いは「行になる」「行にならない(理由)」「所在」「地番」「対象外」。"""
+    if page.doc_type == DOC_GENBO and page.cells is None:       # 自動のまま: 転記表の行の範囲と、その行の欄の値
+        by_box = {tuple(int(v) for v in r.box): r for r in _cert_rows(page)}
+        out = []
+        for rg in regions:
+            r = by_box.get(tuple(int(v) for v in rg["box"]))
+            out.append((row_fields(r), "行になる(自動)") if r else ({}, "行にならない"))
+        return out
     lines = sorted(_merge_lines(page), key=lambda l: (l.y0, l.x0))
     is_dai = page.doc_type == DOC_DAICHO
     try:

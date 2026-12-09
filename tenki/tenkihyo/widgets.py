@@ -143,7 +143,12 @@ class RoundButton(tk.Canvas):
     FACE = {"normal": ("#FFFFFF", "#B9C0CB"), "hover": ("#EEF3FB", "#8FA6C8"), "press": ("#DCE6F6", "#7C95BB"),
             "on": ("#CFE0F7", "#3D6BB3")}
 
-    def __init__(self, master, text, command=None, height=None):
+    # 色つきボタン: 名前 -> (通常, 乗せた, 押した)の(面, 縁)、文字色
+    TONES = {"red": (("#D9534F", "#B03A36"), ("#E4635F", "#9E2F2B"), ("#BE443F", "#8A2A27")),
+             "green": (("#2F9E5B", "#217A44"), ("#3BB26C", "#1B6B3A"), ("#268A4D", "#17592F"))}
+
+    def __init__(self, master, text, command=None, height=None, tone=None):
+        self.tone = tone
         bg = ttk.Style().lookup("TFrame", "background") or master.winfo_toplevel().cget("bg")
         f = tkfont.nametofont("TkDefaultFont")
         w = f.measure(text) + 34
@@ -189,8 +194,12 @@ class RoundButton(tk.Canvas):
         key = (W, H, st, self._focus)
         if key not in self._imgs:
             S = self.S
-            face, line = [_rgb(c) for c in self.FACE[st]]
-            if self._focus:
+            if self.tone:
+                t = self.TONES[self.tone]
+                face, line = [_rgb(c) for c in t[{"normal": 0, "on": 0, "hover": 1, "press": 2}[st]]]
+            else:
+                face, line = [_rgb(c) for c in self.FACE[st]]
+            if self._focus and not self.tone:
                 line = _rgb("#3D6BB3")
             im = Image.new("RGB", (W * S, H * S), self._bg)
             ImageDraw.Draw(im).rounded_rectangle((S, S, (W - 1) * S, (H - 1) * S), 10 * S, fill=face,
@@ -198,7 +207,8 @@ class RoundButton(tk.Canvas):
             self._imgs[key] = ImageTk.PhotoImage(im.resize((W, H), Image.LANCZOS))
         self.delete("all")
         self.create_image(0, 0, anchor="nw", image=self._imgs[key])
-        self.create_text(W // 2, H // 2, text=self.text, font="TkDefaultFont", fill="#1C2430")
+        self.create_text(W // 2, H // 2, text=self.text, font="TkDefaultFont",
+                         fill="#FFFFFF" if self.tone else "#1C2430")
 
 
 class RoundToggle(RoundButton):

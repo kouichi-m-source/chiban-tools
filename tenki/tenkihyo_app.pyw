@@ -22,6 +22,7 @@ from tenkihyo.dictionary import find_similar
 from tenkihyo.helptext import TOPICS
 from tenkihyo.model import COLS, COL_KEYS, DOC_TYPES
 from tenkihyo.project import Project
+from tenkihyo.imgview import PageView
 from tenkihyo.review_ui import OcrReview
 from tenkihyo.widgets import BusyBar, Card, DropButton, RoundButton, RoundToggle, SlideTabs
 
@@ -460,12 +461,14 @@ class App(tk.Tk):
 
     # ---------------------------------------------------------------- UI
     def _ui(self):
-        # メッセージ欄: メニュー(ファイル・設定…)のすぐ下の高さ、右寄せ
+        # メッセージ欄: いちばん下、左寄せ、少し小さい文字
         mrow = ttk.Frame(self)
-        mrow.pack(fill="x", padx=6, pady=(2, 0))
+        mrow.pack(side="bottom", fill="x", padx=8, pady=(0, 3))
         self.status = tk.StringVar(value="資料(PDF・JPEG等)を選んでください。読み込むたびに追加されます。")
-        sl = ttk.Label(mrow, textvariable=self.status, anchor="e", justify="right", foreground="#444")
-        sl.pack(side="right", fill="x", expand=True)
+        self.f_small = tkfont.nametofont("TkDefaultFont").copy()
+        self.f_small.configure(size=9)
+        sl = ttk.Label(mrow, textvariable=self.status, anchor="w", justify="left", foreground="#444", font=self.f_small)
+        sl.pack(side="left", fill="x", expand=True)
         sl.bind("<Configure>", lambda e: sl.configure(wraplength=max(200, e.width - 8)))
         top = ttk.Frame(self)
         top.pack(fill="x", padx=6, pady=(4, 0))
@@ -483,13 +486,16 @@ class App(tk.Tk):
         RoundButton(acts, "転記表Excel出力", self.export).pack(side="left")
         self.busy = BusyBar(acts)                      # 読み込み中だけボタンの位置に重ねる
         # 同じ行の右隣: 2つの画面を切り替える(いま選んでいる側が札で分かり、切り替えると画面が横へ滑る)。ボタン同士より広く空ける
-        self.tabs = SlideTabs(top, ["OCR読み取り結果確認", "転記表編集"], self._tab_pos, self._tab_selected, selected=1)
+        self.tabs = SlideTabs(top, ["OCR読み取り結果確認", "転記表編集"], self._tab_pos, self._tab_selected, selected=0)
         self.tabs.pack(side="left", padx=(48, 0))
+        # 「転記表に反映」は、OCR読み取り結果確認の画面のときだけ「転記表編集」と「使い方」の間に出る
+        self.btn_apply = RoundButton(top, "転記表に反映", lambda: self.review.apply(), tone="green")
+        self.btn_apply.pack(side="left", padx=(24, 0))
         self.stage = tk.Frame(self, highlightthickness=0, borderwidth=0)
         self.stage.pack(fill="both", expand=True)
         self.page_ocr = ttk.Frame(self.stage)
         self.page_edit = ttk.Frame(self.stage)
-        self._tab_pos(1.0)
+        self._tab_pos(0.0)
         self.review = OcrReview(self.page_ocr, self)
         self.review.pack(fill="both", expand=True)
         pw = ttk.PanedWindow(self.page_edit, orient="horizontal")
@@ -508,32 +514,39 @@ class App(tk.Tk):
 
         mid = ttk.Frame(pw)
         pw.add(mid, weight=5)
-        card = Card(mid, [("rows", "転記表の行"), ("unread", "未読領域(機械が読めなかった所)"), ("addr", "所在")])
-        card.pack(fill="both", expand=True)
+        # 表(上)と画像(下)の境目はドラッグで動かせる(高さを変えられる)
+        vp = ttk.PanedWindow(mid, orient="vertical")
+        vp.pack(fill="both", expand=True)
+        card = Card(vp, [("rows", "転記表の行"), ("unread", "未読領域(機械が読めなかった所)")])
+        vp.add(card, weight=3)
         # ページ一覧: 見出し札の行の右端に置く
         ttk.Button(mid, text="ページ一覧(地番・種類の修正)", command=self.pages_dialog).place(
             relx=1.0, x=-2, y=0, anchor="ne")
-        # --- 所在(選んだ地番の所在。転記表の2行目「所在」に入る)
-        ab = card.body("addr")
-        ttk.Label(ab, text="選んでいる地番の所在です。転記表の2行目「所在」に入ります。1つの地番に所在は1つです。",
-                  style="addr.Card.TLabel").pack(side="top", anchor="w", padx=4, pady=(4, 4))
-        self.addr = tk.Text(ab, height=4, width=60, wrap="char", font="TkTextFont", borderwidth=0,
-                            highlightthickness=1, highlightbackground="#C4C8CD")
-        self.addr.pack(side="top", fill="x", padx=4)
-        self.addr.bind("<KeyRelease>", lambda e: self._addr_edited())
-        self.addr.bind("<FocusOut>", lambda e: self._flush_address())
-        self._addr_parcel, self._addr_job, self._addr_shown = None, None, ""
-        self.alt_msg = tk.StringVar(value="")
-        ttk.Label(ab, textvariable=self.alt_msg, style="addr.Card.TLabel", foreground="#7A3E00").pack(
-            side="top", anchor="w", padx=4, pady=(8, 2))
-        self.alt_fr = ttk.Frame(ab, style="addr.Card.TFrame")          # 所在がほかにも読めたときの候補(押すと入れ替わる)
-        self.alt_fr.pack(side="top", fill="x", padx=4)
         # --- 転記表の行
         t1 = card.body("rows")
         cols = ["確度", "順位番号"] + COLS + ["元ファイル(頁)", "要確認の理由"]
         st = ttk.Style()
         lh = tkfont.nametofont("TkDefaultFont").metrics("linespace")
         st.configure("Tall.Treeview", rowheight=int(lh * 2.2) + 6)
+        # --- 所在(選んだ地番の所在。表の上。転記表の2行目「所在」に入る。1つの地番に所在は1つ)
+        ab = ttk.Frame(t1, style="rows.Card.TFrame")
+        ab.pack(side="top", fill="x", pady=(0, 6))
+        arow = ttk.Frame(ab, style="rows.Card.TFrame")
+        arow.pack(side="top", fill="x")
+        ttk.Label(arow, text="所在", style="rows.Card.TLabel").pack(side="left", anchor="n", padx=(2, 6), pady=(3, 0))
+        self.addr = tk.Text(arow, height=2, width=60, wrap="char", font="TkTextFont", borderwidth=0,
+                            highlightthickness=1, highlightbackground="#C4C8CD")
+        self.addr.pack(side="left", fill="x", expand=True)
+        self.addr.bind("<KeyRelease>", lambda e: self._addr_edited())
+        self.addr.bind("<FocusOut>", lambda e: self._flush_address())
+        self._addr_parcel, self._addr_job, self._addr_shown = None, None, ""
+        self.alt_row = ttk.Frame(ab, style="rows.Card.TFrame")         # 所在がほかにも読めたときだけ出る
+        self.alt_msg = tk.StringVar(value="")
+        ttk.Label(self.alt_row, textvariable=self.alt_msg, style="rows.Card.TLabel", foreground="#7A3E00").pack(
+            side="left", padx=(2, 6))
+        self.alt_fr = ttk.Frame(self.alt_row, style="rows.Card.TFrame")    # 候補(押すと入れ替わる)
+        self.alt_fr.pack(side="left")
+        self._arow = arow
         bt = ttk.Frame(t1, style="rows.Card.TFrame")
         bt.pack(side="top", fill="x", pady=(0, 6))
         ttk.Button(bt, text="修正する(ダブルクリック)", command=self.edit_row).pack(side="left")
@@ -583,19 +596,11 @@ class App(tk.Tk):
         self.stree.bind("<<TreeviewSelect>>", lambda e: self._show_spot())
         self.stree.bind("<Double-1>", lambda e: self.add_from_spot())
         card.fit()
-        # --- 画像(該当箇所のアップ + 用紙全体)
-        img = ttk.Frame(mid)
-        img.pack(fill="both", expand=True, pady=4)
-        l1 = ttk.LabelFrame(img, text="該当箇所(アップ) ※クリックで拡大")
-        l1.pack(side="left", fill="both", expand=True, padx=2)
-        l2 = ttk.LabelFrame(img, text="用紙全体(赤枠=該当箇所) ※クリックで拡大")
-        l2.pack(side="left", fill="both", expand=True, padx=2)
-        self.src1 = ttk.Label(l1, relief="sunken", anchor="center")
-        self.src1.pack(fill="both", expand=True)
-        self.src2 = ttk.Label(l2, relief="sunken", anchor="center")
-        self.src2.pack(fill="both", expand=True)
-        for w in (self.src1, self.src2):
-            w.bind("<Button-1>", lambda e: self.open_viewer())
+        # --- 画像(用紙全体。該当箇所へ寄せて表示。右クリックで別ウインドウ)
+        img = ttk.LabelFrame(vp, text="用紙全体(赤枠=該当箇所) ※右クリックで別ウインドウ")
+        vp.add(img, weight=2)
+        self.pageview = PageView(img, self._img_menu)
+        self.pageview.pack(fill="both", expand=True)
 
     # ---------------------------------------------------------------- 実行
     def _progress(self, ph, i, n, msg):
@@ -656,6 +661,8 @@ class App(tk.Tk):
                             f"未読領域 {sum(1 for s in self.pj.spots if not s.rid)}箇所")
             self._fill_parcels()
             self._fill_spots()
+            if getattr(self, "review", None) is not None:
+                self.review.refresh()                   # 読み取り結果確認の一覧・画像も、札を切り替えなくても出す
         self._run_bg(lambda: self.pj.add_files(paths, self._progress), done)
 
     def reset(self):
@@ -700,12 +707,14 @@ class App(tk.Tk):
             w.destroy()
         ch = self.pj.address_choices(num) if num else []
         if len(ch) > 1:
-            self.alt_msg.set("所在がほかにも読めました。いま入っているのは先頭の候補です。違うときは、下の候補を押すと入れ替わります。"
+            self.alt_row.pack(side="top", fill="x", pady=(3, 0), after=self._arow)
+            self.alt_msg.set("所在がほかにも読めました。いま入っているのは先頭の候補です。違うときは、右の候補を押すと入れ替わります。"
                              if num not in self.pj.addresses else "所在がほかにも読めています(いまは決めた所在が入っています)。")
             for a in ch[1:]:
-                ttk.Button(self.alt_fr, text=a, command=lambda a=a: self._pick_address(a)).pack(side="top", anchor="w", pady=1)
+                ttk.Button(self.alt_fr, text=a, command=lambda a=a: self._pick_address(a)).pack(side="left", padx=2)
         else:
             self.alt_msg.set("")
+            self.alt_row.pack_forget()
 
     def _pick_address(self, a: str):
         num = self.cur_parcel
@@ -840,20 +849,21 @@ class App(tk.Tk):
         if not pg:
             return
         self._cur = (pg.image, tuple(box) if box else None, f"{Path(pg.file).name} {pg.index}頁")
-        im = Image.open(pg.image).convert("RGB")
-        if box:
-            x0, y0, x1, y1 = box
-            c = im.crop((max(0, x0 - 60), max(0, y0 - 40), min(im.size[0], x1 + 60), min(im.size[1], y1 + 40)))
-        else:
-            c = im.copy()
-        c.thumbnail((560, 300))
-        full = im.copy()
-        if box:
-            ImageDraw.Draw(full).rectangle(box, outline=(220, 30, 30), width=max(4, im.size[0] // 200))
-        full.thumbnail((380, 300))
-        self._imgs = [ImageTk.PhotoImage(c), ImageTk.PhotoImage(full)]
-        self.src1.configure(image=self._imgs[0])
-        self.src2.configure(image=self._imgs[1])
+        if getattr(self, "_im_path", None) != pg.image:
+            self._im_path, self._im_obj = pg.image, Image.open(pg.image).convert("RGB")
+        self.pageview.show(self._im_obj, tuple(box) if box else None)
+
+    def _img_menu(self, x, y, e):
+        if not self._cur:
+            return
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label="別ウインドウで開く", command=self.open_viewer)
+        m.add_command(label="別ウインドウで開いて、文字を囲んで辞書に登録", command=lambda: Viewer(
+            self, self._cur[0], self._cur[1], self._cur[2], pick=True))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
 
     def _show_source(self):
         r0 = self._row()
@@ -1200,6 +1210,11 @@ class App(tk.Tk):
     def _tab_pos(self, pos):
         """札の位置(0=OCR読み取り結果確認、1=転記表編集)に合わせて、2つの画面を横へ動かす。"""
         self.page_ocr.place(relx=-pos, rely=0, relwidth=1, relheight=1)
+        if hasattr(self, "btn_apply"):
+            if pos < 0.5 and not self.btn_apply.winfo_ismapped():
+                self.btn_apply.pack(side="left", padx=(24, 0))
+            elif pos >= 0.5 and self.btn_apply.winfo_ismapped():
+                self.btn_apply.pack_forget()
         self.page_edit.place(relx=1 - pos, rely=0, relwidth=1, relheight=1)
 
     def _tab_selected(self, i):
