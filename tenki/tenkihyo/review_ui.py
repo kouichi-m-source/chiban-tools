@@ -3,6 +3,8 @@
 
   上: 範囲ごとの読み取り結果(横長の表。原因と読み取り結果は表の中で直接直せる)  /  中: 操作のボタン  /  下: ページ画像と切り分けの枠
   左: 元ファイル → ページの一覧"""
+import sys
+import time
 from pathlib import Path
 from tkinter import messagebox, ttk
 import tkinter as tk
@@ -17,6 +19,22 @@ from .widgets import RoundButton, RoundToggle
 
 AUTO = "自動"
 BOX_COLORS = ("#1F6FEB", "#D9480F")           # 通常 / 選択中
+BAR_COLORS = (("#E8EEF7", "#44546A"), ("#1F6FEB", "#FFFFFF"))       # 受け入れバー: 通常 / 子ウインドウが重なっている間(背景, 文字)
+BAR_TEXT = ("▼ 別ウインドウの画像を戻すには、そのタイトル部分を掴んで、この帯に重ねて離してください(× で閉じても戻ります)",
+            "▼ ここで離すと、親ウインドウに戻ります")
+
+
+def left_button_down():
+    """マウスの(論理上の)左ボタンが押されているか。Windows 以外では分からないので None。"""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        vk = 0x02 if u.GetSystemMetrics(23) else 0x01          # SM_SWAPBUTTON: 左右入れ替え設定のとき
+        return bool(u.GetAsyncKeyState(vk) & 0x8000)
+    except Exception:
+        return None
 
 
 class RegionView(ImageCanvas):
@@ -28,6 +46,7 @@ class RegionView(ImageCanvas):
         self.owner, self.popup = owner, popup
         self.adding = tk.BooleanVar(self, False)
         self.btn_add = None                      # 「範囲を追加」のボタン(作った側が入れる)
+        self.win = None                          # 別ウインドウの中なら、そのウインドウ(「親ウインドウに戻す」用)
         self._drag0 = None
 
     def set_adding(self, on):
@@ -92,6 +111,8 @@ class RegionView(ImageCanvas):
             m.add_command(label="別ウインドウで開く(範囲の追加などもできます)", command=o.open_window)
         else:
             m.add_command(label="全体を表示", command=self.fit)
+            if self.win is not None:
+                m.add_command(label="親ウインドウに戻す", command=self.win.close)
         try:
             m.tk_popup(e.x_root, e.y_root)
         finally:
@@ -106,6 +127,11 @@ class ReviewWindow(tk.Toplevel):
         self.owner = owner
         self.geometry("1150x850")
         self.view = RegionView(self, owner, popup=True)
+        self.view.win = self
+        self._geo = None                      # 直前の位置と大きさ(動かしているか見分ける)
+        self._moving = self._resized = False
+        self._last_cfg = 0.0
+        self._poll_id = None
         o = owner
         bar = ttk.Frame(self)
         bar.pack(fill="x", padx=6, pady=(6, 2))
@@ -120,10 +146,12 @@ class ReviewWindow(tk.Toplevel):
         RoundButton(bar2, "右に回す", lambda: o.rotate(90)).pack(side="left", padx=(4, 0))
         RoundButton(bar2, "このページを読み直す", o.reread_page).pack(side="left", padx=(4, 12))
         RoundButton(bar2, "全体を表示", self.view.fit).pack(side="left")
-        ttk.Label(self, text="ホイールで拡大縮小 / スクロールバーで移動 / 「範囲を追加」を押してからドラッグで囲む / 右クリックで範囲のメニュー",
+        ttk.Label(self, text="ホイールで拡大縮小 / スクロールバーで移動 / 「範囲を追加」を押してからドラッグで囲む / 右クリックで範囲のメニュー(親ウインドウに戻す)\n"
+                             "タイトル部分を掴んで親ウインドウ下端の帯に重ねて離すか、× で閉じると、親ウインドウに戻ります",
                   foreground="#555").pack(side="bottom", fill="x", padx=6, pady=2)
         self.view.pack(fill="both", expand=True, padx=6, pady=(0, 2))
         self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Configure>", self._on_configure)
         self.sync()
 
     def sync(self):
@@ -136,10 +164,55 @@ class ReviewWindow(tk.Toplevel):
         else:
             self.view.clear()
 
+    # ---- タイトルバーで動かしたとき: 親ウインドウ下端の受け入れバーの上で離したら戻る
+    def _on_configure(self, e):
+        if e.widget is not self:
+            return
+        geo = (e.x, e.y, e.width, e.height)
+        old, self._geo = self._geo, geo
+        if old is None or geo == old:                  # 最初の配置は動かしたことにしない
+            return
+        self._last_cfg = time.monotonic()
+        if geo[2:] != old[2:]:
+            self._resized = True                       # 大きさを変えている間は戻さない
+        if left_button_down() is not False and not self._moving:      # ボタンを押して動かしているときだけ見張る(キー操作などは対象外)
+            self._moving = True
+            self._poll()
+
+    def _poll(self):
+        self._poll_id = None
+        if not self._moving:
+            return
+        try:
+            px, py = self.winfo_pointerxy()
+        except tk.TclError:
+            return
+        down = left_button_down()
+        if down is None:                               # Windows 以外: 動きが止まったら離したとみなす
+            down = time.monotonic() - self._last_cfg < 0.5
+        over = (not self._resized) and self.owner.over_bar(px, py)
+        self.owner.bar_hot(over)
+        if down:
+            self._poll_id = self.after(40, self._poll)
+            return
+        self._moving = self._resized = False
+        self.owner.bar_hot(False)
+        if over:
+            self.close()
+
     def close(self):
+        """閉じて、親ウインドウに合流する(画像と操作のボタンが親の画面に戻る)。"""
+        if self._poll_id is not None:
+            try:
+                self.after_cancel(self._poll_id)
+            except tk.TclError:
+                pass
+            self._poll_id = None
+        self._moving = False
         if self in self.owner.windows:
             self.owner.windows.remove(self)
         self.destroy()
+        self.owner.windows_changed()
 
 
 class OcrReview(ttk.Frame):
@@ -151,6 +224,8 @@ class OcrReview(ttk.Frame):
         self.sel = None                       # 選択中の範囲の番号(0始まり)
         self.im = None
         self.windows = []                     # 別ウインドウで開いている画像
+        self._hidden = False                  # 別ウインドウがあるあいだ、親の画像と操作のボタンを外している
+        self._sash = None
         self._edit = None                     # 表の中で編集中の部品
         self._build()
         self.fill_tree()
@@ -191,7 +266,7 @@ class OcrReview(ttk.Frame):
         right = ttk.Frame(body)
         body.add(right, weight=1)
         # 上(表)と下(ボタン+画像)の境目はドラッグで動かせる(高さを変えられる)
-        vp = ttk.PanedWindow(right, orient="vertical")
+        vp = self.vp = ttk.PanedWindow(right, orient="vertical")
         vp.pack(fill="both", expand=True)
         # --- 上: 読み取り結果
         box = ttk.LabelFrame(vp, text="読み取り結果(範囲ごと。行を選ぶと下の画像で枠が光ります)")
@@ -220,8 +295,11 @@ class OcrReview(ttk.Frame):
         self.tv.bind("<Double-1>", self._tv_dclick)
         self.tv.bind("<MouseWheel>", lambda e: self._end_edit())
         # --- 下: 操作のボタンと、ページ画像
-        low = ttk.Frame(vp)
+        low = self.low = ttk.Frame(vp)
         vp.add(low, weight=3)
+        # 別ウインドウがあるあいだ、下の画像と操作のボタンの代わりに出す受け入れバー(ここへ子ウインドウを重ねて離すと戻る)
+        self.dockbar = tk.Label(right, text=BAR_TEXT[0], bg=BAR_COLORS[0][0], fg=BAR_COLORS[0][1], height=2,
+                                relief="groove", borderwidth=2)
         # 上段: 範囲の操作 / 下段: 向きとページ全体の読み直し(「転記表に反映」は上部のボタン)
         bar = ttk.Frame(low)
         bar.pack(fill="x", pady=(6, 2))
@@ -485,6 +563,45 @@ class OcrReview(ttk.Frame):
             return
         w = ReviewWindow(self)
         self.windows.append(w)
+        self.windows_changed()
+
+    def windows_changed(self):
+        """別ウインドウがあるあいだは、親から画像と操作のボタンを外して表を下まで広げ、下端に受け入れバーを出す。
+        全部閉じる(戻す)と、元の配置に戻る。"""
+        out = bool(self.windows)
+        if out and not self._hidden:
+            try:
+                self._sash = self.vp.sashpos(0)
+            except tk.TclError:
+                self._sash = None
+            self.vp.forget(self.low)
+            self.bar_hot(False)
+            self.dockbar.pack(side="bottom", fill="x", padx=2, pady=(4, 2), before=self.vp)
+            self._hidden = True
+        elif not out and self._hidden:
+            self.dockbar.pack_forget()
+            self.vp.add(self.low, weight=3)
+            self._hidden = False
+            if self._sash:
+                self.after(60, self._restore_sash)
+
+    def _restore_sash(self):
+        try:
+            self.vp.sashpos(0, self._sash)
+        except tk.TclError:
+            pass
+
+    def over_bar(self, x, y):
+        """画面上の位置(x, y)が受け入れバーの上か(見つけやすいよう、上に少し広げる)。"""
+        b = self.dockbar
+        if not self._hidden or not b.winfo_viewable():
+            return False
+        x0, y0 = b.winfo_rootx(), b.winfo_rooty()
+        return x0 <= x <= x0 + b.winfo_width() and y0 - 12 <= y <= y0 + b.winfo_height()
+
+    def bar_hot(self, on):
+        bg, fg = BAR_COLORS[bool(on)]
+        self.dockbar.configure(bg=bg, fg=fg, text=BAR_TEXT[bool(on)])
 
     # ------------------------------------------------------------ 操作
     def _commit(self):
