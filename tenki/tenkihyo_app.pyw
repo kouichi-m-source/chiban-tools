@@ -24,6 +24,7 @@ from tenkihyo.model import COLS, COL_KEYS, DOC_TYPES
 from tenkihyo.project import Project
 from tenkihyo.imgview import PageView
 from tenkihyo.review_ui import OcrReview
+from tenkihyo.dockwin import DragDock, make_dockbar, point_over_bar, set_bar_hot
 from tenkihyo.widgets import BusyBar, Card, DropButton, RoundButton, RoundToggle, SlideTabs
 
 ensure_dirs()
@@ -50,12 +51,15 @@ def open_folder(path):
 
 
 # ====================================================================== 拡大ビューア
-class Viewer(tk.Toplevel):
-    """用紙全体を拡大・縮小・ドラッグ移動して見る。赤枠=該当箇所。"""
+class Viewer(DragDock, tk.Toplevel):
+    """用紙全体を拡大・縮小・ドラッグ移動して見る。赤枠=該当箇所。
+    follow=True(転記表編集の「用紙全体」を別ウインドウにしたもの)は、表の行を選ぶたびに親の画像と同じ箇所へ切り替わり、
+    親の画像枠の代わりになる。親の下端の受け入れバーへドラッグするか、右クリック・× で親へ戻る。"""
 
-    def __init__(self, master, image_path, box=None, title="用紙全体", pick=False):
+    def __init__(self, master, image_path, box=None, title="用紙全体", pick=False, follow=False):
         super().__init__(master)
         self.app = master if isinstance(master, App) else master.master
+        self.owner, self.follow = self.app, follow
         self.source = title
         self.title(title)
         self.geometry("1100x800")
@@ -90,6 +94,35 @@ class Viewer(tk.Toplevel):
         self.cv.bind("<Button-5>", lambda e: self.zoom(1 / 1.15))
         self.scale = 1.0
         self.after(100, self.fit)
+        if follow:
+            self.protocol("WM_DELETE_WINDOW", self.close)
+            self.cv.bind("<ButtonRelease-3>", self._menu)
+            self.dock_init()
+
+    def _menu(self, e):
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label="親ウインドウに戻す", command=self.close)
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def close(self):
+        """閉じて、親ウインドウに合流する(用紙全体の枠が親の画面に戻る)。"""
+        if self.follow:
+            self.dock_stop()
+            if self in self.app.viewers:
+                self.app.viewers.remove(self)
+        self.destroy()
+        if self.follow:
+            self.app.viewers_changed()
+
+    def retarget(self, im, box, title):
+        """親で選んだ行に合わせて、画像・赤枠・題名を差し替え、該当箇所へ寄せ直す。"""
+        self.im, self.box, self.source = im, (tuple(box) if box else None), title
+        self.title(title)
+        self.fit()
+        self.goto_box()
 
     def _pick_mode(self):
         self.cv.configure(cursor="crosshair" if self.picking.get() else "")
@@ -176,6 +209,10 @@ class App(tk.Tk):
         self.cur_parcel = None
         self._imgs = [None, None]
         self._cur = None             # (image_path, box)
+        self.viewers = []            # 親の「用紙全体」の代わりに開いている別ウインドウ(行の選択に追従する)
+        self._img_hidden = False
+        self._img_sash = None
+        self._pos = 0.0              # 札の位置(0=OCR読み取り結果確認、1=転記表編集)
         self.report_callback_exception = self._cb_exc
         self._icon()
         self._menu()
@@ -515,8 +552,9 @@ class App(tk.Tk):
         mid = ttk.Frame(pw)
         pw.add(mid, weight=5)
         # 表(上)と画像(下)の境目はドラッグで動かせる(高さを変えられる)
-        vp = ttk.PanedWindow(mid, orient="vertical")
+        vp = self.vp_edit = ttk.PanedWindow(mid, orient="vertical")
         vp.pack(fill="both", expand=True)
+        self.dockbar_edit = make_dockbar(mid)            # 「用紙全体」を別ウインドウにしている間だけ、下端に出す受け入れバー
         card = Card(vp, [("rows", "転記表の行"), ("unread", "未読領域(機械が読めなかった所)")])
         vp.add(card, weight=3)
         # ページ一覧: 見出し札の行の右端に置く
@@ -597,7 +635,7 @@ class App(tk.Tk):
         self.stree.bind("<Double-1>", lambda e: self.add_from_spot())
         card.fit()
         # --- 画像(用紙全体。該当箇所へ寄せて表示。右クリックで別ウインドウ)
-        img = ttk.LabelFrame(vp, text="用紙全体(赤枠=該当箇所) ※右クリックで別ウインドウ")
+        img = self.img_frame = ttk.LabelFrame(vp, text="用紙全体(赤枠=該当箇所) ※右クリックで別ウインドウ")
         vp.add(img, weight=2)
         self.pageview = PageView(img, self._img_menu)
         self.pageview.pack(fill="both", expand=True)
@@ -852,6 +890,11 @@ class App(tk.Tk):
         if getattr(self, "_im_path", None) != pg.image:
             self._im_path, self._im_obj = pg.image, Image.open(pg.image).convert("RGB")
         self.pageview.show(self._im_obj, tuple(box) if box else None)
+        for v in list(self.viewers):                       # 別ウインドウにした「用紙全体」も同じ箇所へ
+            try:
+                v.retarget(self._im_obj, box, self._cur[2])
+            except tk.TclError:
+                pass
 
     def _img_menu(self, x, y, e):
         if not self._cur:
@@ -879,7 +922,41 @@ class App(tk.Tk):
 
     def open_viewer(self):
         if self._cur:
-            Viewer(self, self._cur[0], self._cur[1], self._cur[2])
+            v = Viewer(self, self._cur[0], self._cur[1], self._cur[2], follow=True)
+            self.viewers.append(v)
+            self.viewers_changed()
+
+    def viewers_changed(self):
+        """「用紙全体」を別ウインドウにしているあいだは、親の画像枠を外して表を下まで広げ、下端に受け入れバーを出す。全部戻すと元に戻る。"""
+        out = bool(self.viewers)
+        if out and not self._img_hidden:
+            try:
+                self._img_sash = self.vp_edit.sashpos(0)
+            except tk.TclError:
+                self._img_sash = None
+            self.vp_edit.forget(self.img_frame)
+            self.bar_hot(False)
+            self.dockbar_edit.pack(side="bottom", fill="x", padx=2, pady=(4, 2), before=self.vp_edit)
+            self._img_hidden = True
+        elif not out and self._img_hidden:
+            self.dockbar_edit.pack_forget()
+            self.vp_edit.add(self.img_frame, weight=2)
+            self._img_hidden = False
+            if self._img_sash:
+                self.after(60, self._restore_img_sash)
+
+    def _restore_img_sash(self):
+        try:
+            self.vp_edit.sashpos(0, self._img_sash)
+        except tk.TclError:
+            pass
+
+    def over_bar(self, x, y):
+        """画面上の位置が、転記表編集の受け入れバーの上か(このタブが見えているときだけ)。"""
+        return self._img_hidden and self._pos >= 0.5 and point_over_bar(self.dockbar_edit, x, y)
+
+    def bar_hot(self, on):
+        set_bar_hot(self.dockbar_edit, on)
 
     # ---------------------------------------------------------------- 修正・追加
     def delete_rows(self):
@@ -1209,6 +1286,7 @@ class App(tk.Tk):
     # ---------------------------------------------------------------- 出力ほか
     def _tab_pos(self, pos):
         """札の位置(0=OCR読み取り結果確認、1=転記表編集)に合わせて、2つの画面を横へ動かす。"""
+        self._pos = pos
         self.page_ocr.place(relx=-pos, rely=0, relwidth=1, relheight=1)
         if hasattr(self, "btn_apply"):
             if pos < 0.5 and not self.btn_apply.winfo_ismapped():
