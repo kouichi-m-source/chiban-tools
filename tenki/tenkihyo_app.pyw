@@ -93,7 +93,7 @@ class Viewer(DragDock, tk.Toplevel):
         self.cv.bind("<Button-4>", lambda e: self.zoom(1.15))
         self.cv.bind("<Button-5>", lambda e: self.zoom(1 / 1.15))
         self.scale = 1.0
-        self.after(100, self.fit)
+        self.after(100, self._place)
         if follow:
             self.protocol("WM_DELETE_WINDOW", self.close)
             self.cv.bind("<ButtonRelease-3>", self._menu)
@@ -121,8 +121,18 @@ class Viewer(DragDock, tk.Toplevel):
         """親で選んだ行に合わせて、画像・赤枠・題名を差し替え、該当箇所へ寄せ直す。"""
         self.im, self.box, self.source = im, (tuple(box) if box else None), title
         self.title(title)
-        self.fit()
-        self.goto_box()
+        self._place()
+
+    def _place(self, tries=0):
+        """画面に配置されて大きさが決まってから、最初の表示位置を決める(決まる前だと幅1pxで計算して5%になる)。
+        行に連動する別ウインドウで、赤枠(該当箇所)があるときは、親の画像枠と同じく該当箇所へ寄せる。"""
+        if self.cv.winfo_width() < 50 and tries < 40:
+            self.after(50, lambda: self._place(tries + 1))
+            return
+        if self.follow and self.box:
+            self.goto_box()
+        else:
+            self.fit()
 
     def _pick_mode(self):
         self.cv.configure(cursor="crosshair" if self.picking.get() else "")
