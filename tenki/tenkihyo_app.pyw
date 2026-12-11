@@ -71,6 +71,8 @@ class Viewer(DragDock, tk.Toplevel):
                      ("全体を表示", self.fit), ("等倍(100%)", lambda: self.set_scale(1.0)),
                      ("該当箇所へ", self.goto_box)):
             ttk.Button(bar, text=t, command=f).pack(side="left", padx=2, pady=3)
+        if follow:
+            RoundButton(bar, "親ウインドウに戻す", self.close, height=28).pack(side="right", padx=6, pady=2)
         self.picking = tk.BooleanVar(self, pick)
         RoundToggle(bar, "文字を囲んで辞書に登録", self.picking, self._pick_mode).pack(side="left", padx=10, pady=3)
         self.lab = ttk.Label(bar, text="")
@@ -645,7 +647,11 @@ class App(tk.Tk):
         self.stree.bind("<Double-1>", lambda e: self.add_from_spot())
         card.fit()
         # --- 画像(用紙全体。該当箇所へ寄せて表示。右クリックで別ウインドウ)
-        img = self.img_frame = ttk.LabelFrame(vp, text="用紙全体(赤枠=該当箇所) ※右クリックで別ウインドウ")
+        # 枠の見出し: 題名と、別ウインドウにするボタン(画像の右クリックでも同じことができる)
+        ttl = ttk.Frame(self)
+        ttk.Label(ttl, text="用紙全体(赤枠=該当箇所)").pack(side="left", padx=(0, 8))
+        RoundButton(ttl, "別ウインドウで開く", self.open_viewer, height=26).pack(side="left")
+        img = self.img_frame = ttk.LabelFrame(vp, labelwidget=ttl)
         vp.add(img, weight=2)
         self.pageview = PageView(img, self._img_menu)
         self.pageview.pack(fill="both", expand=True)
@@ -931,6 +937,9 @@ class App(tk.Tk):
             self._show(sp.pid, sp.box)
 
     def open_viewer(self):
+        if not self._cur:
+            messagebox.showinfo("別ウインドウで開く", "表の行か未読領域を選んでから、押してください。")
+            return
         if self._cur:
             v = Viewer(self, self._cur[0], self._cur[1], self._cur[2], follow=True)
             self.viewers.append(v)
