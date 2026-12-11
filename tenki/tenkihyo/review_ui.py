@@ -125,6 +125,7 @@ class ReviewWindow(DragDock, tk.Toplevel):
         RoundButton(bar2, "右に回す", lambda: o.rotate(90)).pack(side="left", padx=(4, 0))
         RoundButton(bar2, "このページを読み直す", o.reread_page).pack(side="left", padx=(4, 12))
         RoundButton(bar2, "全体を表示", self.view.fit).pack(side="left")
+        RoundButton(bar2, "親ウインドウに戻す", self.close).pack(side="left", padx=(12, 0))
         ttk.Label(self, text="ホイールで拡大縮小 / スクロールバーで移動 / 「範囲を追加」を押してからドラッグで囲む / 右クリックで範囲のメニュー(親ウインドウに戻す)\n"
                              "タイトル部分を掴んで親ウインドウ下端の帯に重ねて離すか、× で閉じると、親ウインドウに戻ります",
                   foreground="#555").pack(side="bottom", fill="x", padx=6, pady=2)
@@ -250,9 +251,7 @@ class OcrReview(ttk.Frame):
         RoundButton(bar2, "左に回す", lambda: self.rotate(-90)).pack(side="left")
         RoundButton(bar2, "右に回す", lambda: self.rotate(90)).pack(side="left", padx=(4, 0))
         RoundButton(bar2, "このページを読み直す", self.reread_page).pack(side="left", padx=(4, 0))
-        self.note = ttk.Label(low, text="", foreground="#555")
-        self.note.pack(fill="x", anchor="w")
-        self.note.bind("<Configure>", lambda e: self.note.configure(wraplength=max(300, e.width - 8)))
+        RoundButton(bar2, "別ウインドウで開く", self.open_window).pack(side="left", padx=(4, 0))
         self.status = ttk.Label(low, text="ホイールで拡大縮小 / スクロールバーで移動 / 「範囲を追加」を押してからドラッグで囲む / 右クリックで別ウインドウ")
         self.status.pack(side="bottom", fill="x", anchor="w")
         self.view.pack(fill="both", expand=True, pady=(2, 0))
@@ -305,11 +304,6 @@ class OcrReview(ttk.Frame):
             w.sync()
         self.fill_table()
         self.dtype.set(pg.doc_type)
-        t = ("用紙の種類は自動で判定した結果です(表の右上の「この用紙の種類」で直せます)。「原因」は、読み取った情報が何かの指定です"
-             "(所在・地番・転記表の各欄。自動=中身から判定)。原因・読み取り文字・転記表の欄は、表の中で直接直せます。")
-        if pg.doc_type == "現行登記簿":
-            t += "現行登記簿は、自動のときは転記表の行にした範囲を枠で示します。枠を直した(追加・削除・原因の指定など)ページは、その枠から行を作り直します。"
-        self.note.configure(text=t)
 
     NF = len(FIELD_NAMES)
 
@@ -496,6 +490,7 @@ class OcrReview(ttk.Frame):
     def open_window(self):
         """画像を別ウインドウで開く(何枚でも開ける)。"""
         if not self.page:
+            messagebox.showinfo("OCR確認", "別ウインドウで開くページを、左の一覧から選んでください。", parent=self)
             return
         w = ReviewWindow(self)
         self.windows.append(w)
