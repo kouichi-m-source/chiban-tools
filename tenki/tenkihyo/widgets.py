@@ -169,8 +169,18 @@ class RoundButton(tk.Canvas):
         self.bind("<Return>", lambda e: self.invoke())
         self._draw()
 
+    _enabled = True
+
+    def set_enabled(self, on: bool):
+        """押せる・押せない(薄い灰色)を切り替える。"""
+        on = bool(on)
+        if on != self._enabled:
+            self._enabled = on
+            self.configure(cursor="hand2" if on else "arrow")
+            self._draw()
+
     def invoke(self):
-        if self.command:
+        if self.command and self._enabled:
             self.command()
 
     def _set(self, state):
@@ -191,15 +201,19 @@ class RoundButton(tk.Canvas):
         W = self.winfo_width() if self.winfo_width() > 1 else int(self["width"])
         H = self.winfo_height() if self.winfo_height() > 1 else int(self["height"])
         st = "on" if self._on and self._state == "normal" else self._state
+        if not self._enabled:
+            st = "off"
         key = (W, H, st, self._focus)
         if key not in self._imgs:
             S = self.S
-            if self.tone:
+            if st == "off":
+                face, line = _rgb("#E6E8EB"), _rgb("#C9CDD2")
+            elif self.tone:
                 t = self.TONES[self.tone]
                 face, line = [_rgb(c) for c in t[{"normal": 0, "on": 0, "hover": 1, "press": 2}[st]]]
             else:
                 face, line = [_rgb(c) for c in self.FACE[st]]
-            if self._focus and not self.tone:
+            if self._focus and not self.tone and st != "off":
                 line = _rgb("#3D6BB3")
             im = Image.new("RGB", (W * S, H * S), self._bg)
             ImageDraw.Draw(im).rounded_rectangle((S, S, (W - 1) * S, (H - 1) * S), 10 * S, fill=face,
@@ -208,7 +222,7 @@ class RoundButton(tk.Canvas):
         self.delete("all")
         self.create_image(0, 0, anchor="nw", image=self._imgs[key])
         self.create_text(W // 2, H // 2, text=self.text, font="TkDefaultFont",
-                         fill="#FFFFFF" if self.tone else "#1C2430")
+                         fill="#9AA0A8" if st == "off" else ("#FFFFFF" if self.tone else "#1C2430"))
 
 
 class RoundToggle(RoundButton):
@@ -403,3 +417,98 @@ class SlideTabs(tk.Canvas):
             col = "#" + "".join(f"{int(a + (b - a) * near):02X}" for a, b in
                                 zip(_rgb("#5C6675"), _rgb("#14213D")))
             self.create_text(4 + self.tw * i + self.tw // 2, H // 2, text=t, fill=col, font="TkDefaultFont")
+
+
+GRID_COLOR = "#D5D9DE"          # 表のセルを分ける薄い線
+
+
+class GridLines:
+    """ttk.Treeview の上に、列の境目(縦線)と行の境目(横線)を細い線で重ねて、セルを見分けやすくする。
+    Treeview 自体はセルの罫線を持たないため、1pxの線(Frame)を置いて作る。スクロール・列幅の変更・行の増減に追従する。
+    使い方: GridLines(tree, yscroll=縦のスクロールバー, xscroll=横のスクロールバー)(スクロールバーは省略可)。"""
+
+    def __init__(self, tree, yscroll=None, xscroll=None, color=GRID_COLOR):
+        self.tv, self.color = tree, color
+        self._v, self._h, self._job = [], [], None
+        # スクロールの通知をこちらでも受けて、線を引き直す
+        if yscroll is not None:
+            tree.configure(yscrollcommand=lambda a, b: (yscroll.set(a, b), self.update_soon()))
+        if xscroll is not None:
+            tree.configure(xscrollcommand=lambda a, b: (xscroll.set(a, b), self.update_soon()))
+        for ev in ("<Configure>", "<<TreeviewSelect>>", "<<TreeviewOpen>>", "<<TreeviewClose>>",
+                   "<ButtonRelease-1>", "<Expose>"):
+            tree.bind(ev, lambda e: self.update_soon(), add="+")
+
+    def update_soon(self):
+        if self._job is None:
+            self._job = self.tv.after(15, self.update)
+
+    @staticmethod
+    def _use(pool, i, parent, color):
+        if i >= len(pool):
+            f = tk.Frame(parent, bg=color, width=1, height=1, borderwidth=0, highlightthickness=0)
+            pool.append(f)
+        return pool[i]
+
+    def update(self):
+        self._job = None
+        tv = self.tv
+        try:
+            if not tv.winfo_exists():
+                return
+            W, H = tv.winfo_width(), tv.winfo_height()
+            first = tv.identify_row(0)
+            top = None
+            item = first
+            if not item:                                   # 見出しの下の最初の行を探す
+                for y in range(18, 60, 4):
+                    item = tv.identify_row(y)
+                    if item:
+                        break
+            rows, skipped = [], 0
+            while item:
+                bb = tv.bbox(item)
+                if not bb:                                 # 上に隠れかけている行は飛ばす
+                    skipped += 1
+                    if rows or skipped > 3:
+                        break
+                    item = tv.next(item)
+                    continue
+                rows.append(bb)
+                if bb[1] + bb[3] >= H:
+                    break
+                item = tv.next(item)
+            if rows:
+                top = rows[0][1]
+            ncol = 0
+            if rows and top is not None:
+                # 縦線: 列の右端(表示中の列の幅を左から足し、横スクロールの分だけずらす)
+                dc = tv["displaycolumns"]
+                dc = [dc] if isinstance(dc, str) else list(dc)
+                cols = list(tv["columns"]) if "#all" in dc else dc
+                widths = [int(tv.column(c, "width")) for c in cols]
+                total = sum(widths) or 1
+                x0 = tv.xview()[0] * total
+                x = -x0
+                bottom = min(H, rows[-1][1] + rows[-1][3])
+                for w in widths:
+                    x += w
+                    if 0 < x < W - 1:
+                        f = self._use(self._v, ncol, tv, self.color)
+                        f.place(x=int(x) - 1, y=top, width=1, height=max(0, bottom - top))
+                        f.lift()
+                        ncol += 1
+            for f in self._v[ncol:]:
+                f.place_forget()
+            nrow = 0
+            for bb in rows:
+                y = bb[1] + bb[3] - 1
+                if 0 < y < H:
+                    f = self._use(self._h, nrow, tv, self.color)
+                    f.place(x=0, y=y, width=W, height=1)
+                    f.lift()
+                    nrow += 1
+            for f in self._h[nrow:]:
+                f.place_forget()
+        except tk.TclError:
+            pass

@@ -3,7 +3,7 @@
 from typing import Dict, List
 
 from .dictionary import Dictionary
-from .model import Parcel, Row
+from .model import Parcel, Row, copy_dates
 from .textutil import find_parcels
 from .wareki import era_ok, old_numerals_to_arabic, sort_key
 
@@ -124,17 +124,20 @@ def cross_check(parcels: Dict[str, Parcel]) -> List[str]:
                     notes.append(f"{num} の分筆先 {t} の登記簿が未取込です")
                     continue
                 if not any(x.meta.get("split_from") == num for x in q.rows):
-                    q.rows.append(Row(date=r.date, split=f"{num}から", conf="中", source=f"{num}の分筆から補完",
-                                      flags=[f"{num}の分筆の記載から補完。{t}自身の記載で確認"],
-                                      meta={"split_from": num}))
+                    nr = Row(split=f"{num}から", conf="中", source=f"{num}の分筆から補完",
+                             flags=[f"{num}の分筆の記載から補完。{t}自身の記載で確認"], meta={"split_from": num})
+                    copy_dates(r, nr)
+                    q.rows.append(nr)
             sf = r.meta.get("split_from")
             if sf:
                 q = parcels.get(sf)
                 if q is None:
                     notes.append(f"{num} の分筆元 {sf} の登記簿が未取込です")
                 elif not any(num in (x.meta.get("split_targets") or []) for x in q.rows):
-                    q.rows.append(Row(date=r.date, meta={"split_targets": [num]}, conf="中",
-                                      source=f"{num}の分筆から補完", flags=[f"{num}の記載から補完。{sf}自身の記載で確認"]))
+                    nr = Row(meta={"split_targets": [num]}, conf="中",
+                             source=f"{num}の分筆から補完", flags=[f"{num}の記載から補完。{sf}自身の記載で確認"])
+                    copy_dates(r, nr)
+                    q.rows.append(nr)
             for t in r.meta.get("merge_in", []) or []:
                 if t != num and t not in parcels:
                     notes.append(f"{num} に合筆された {t} の登記簿が未取込です")

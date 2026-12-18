@@ -10,7 +10,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from .config import APP_DIR, Settings
-from .model import COL_KEYS, Parcel
+from .model import COL_KEYS, Parcel, date_memo
 
 TEMPLATE = APP_DIR / "templates" / "転記表_様式.xlsx"
 FILL = {"低": "F8CBAD", "中": "FFF2CC"}
@@ -84,9 +84,10 @@ def export(parcels: Dict[str, Parcel], out_path: str, settings: Settings, notes=
                         ws.cell(rr, ci).fill = PatternFill("solid", fgColor=FILL[r.conf])
             _fit_height(ws, rr)
         for r in p.rows:
-            if r.meta.get("skip") or r.flags or r.conf != "高" or r.note:
+            dm = date_memo(r)                       # 日付が2種類以上あるときは、採用した日付とほかの日付を備考に残す
+            if r.meta.get("skip") or r.flags or r.conf != "高" or r.note or dm:
                 memo.append((num, r.date, r.kind() or "(列に入らない記載)", r.conf, "；".join(r.flags),
-                             r.note, r.source, r.meta.get("srcfile", ""), "確認済み" if r.approved else ""))
+                             "；".join(x for x in (r.note, dm) if x), r.source, r.meta.get("srcfile", ""), "確認済み" if r.approved else ""))
         for s in p.skipped:
             if not any(s in m[5] for m in memo if m[0] == num):
                 memo.append((num, "", "対象外の記載", "", "", s, "", "", ""))

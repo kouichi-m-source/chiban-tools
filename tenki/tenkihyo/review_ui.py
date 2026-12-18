@@ -12,12 +12,18 @@ from PIL import Image, ImageTk
 from . import review
 from .dockwin import DragDock, make_dockbar, point_over_bar, set_bar_hot
 from .imgview import ImageCanvas
-from .model import CELL_KINDS, DOC_TYPES
-from .parse_old import FIELD_NAMES
-from .widgets import RoundButton, RoundToggle
+from .model import CELL_KINDS, DATE_NAMES, DOC_TYPES, SHARED_COLS, SHARED_NAMES
+from .parse_old import ADOPTED, FIELD_COLS
+from .widgets import GridLines, RoundButton, RoundToggle
 
 AUTO = "自動"
 BOX_COLORS = ("#1F6FEB", "#D9480F")           # 通常 / 選択中
+
+
+def review_fields(row) -> dict:
+    """転記表の行を、共通の列の名前ごとの文字にする。"""
+    from .parse_old import row_fields
+    return row_fields(row)
 
 
 class RegionView(ImageCanvas):
@@ -215,16 +221,17 @@ class OcrReview(ttk.Frame):
         self.dtype.pack(side="right", padx=(4, 6), pady=(2, 2))
         self.dtype.bind("<<ComboboxSelected>>", lambda e: self.set_doc_type())
         ttk.Label(hd, text="この用紙の種類").pack(side="right")
-        self.cols = ["no", "kind", "conf", "text"] + [f"f{i}" for i in range(len(FIELD_NAMES))] + ["how"]
+        self.cols = ["no", "kind", "conf", "text"] + [f"f{i}" for i in range(len(SHARED_NAMES))] + ["how"]
         self.tv = ttk.Treeview(box, columns=self.cols, show="headings", height=5, selectmode="browse")
         heads = [("番号", 44), ("原因(押して選ぶ)", 130), ("確度", 52), ("読み取り文字(ダブルクリックで直す)", 330)]
-        heads += [(n, 110) for n in FIELD_NAMES] + [("扱い", 230)]
+        heads += list(SHARED_COLS) + [("扱い", 230)]
         for c, (t, w) in zip(self.cols, heads):
             self.tv.heading(c, text=t, anchor="w")
             self.tv.column(c, width=w, stretch=False, anchor="w")
         sx = ttk.Scrollbar(box, orient="horizontal", command=self.tv.xview)
         sv = ttk.Scrollbar(box, orient="vertical", command=self.tv.yview)
         self.tv.configure(xscrollcommand=sx.set, yscrollcommand=sv.set)
+        GridLines(self.tv, yscroll=sv, xscroll=sx)                  # セルを分ける薄い線
         sv.pack(side="right", fill="y")
         sx.pack(side="bottom", fill="x")
         self.tv.pack(fill="both", expand=True)
@@ -237,7 +244,7 @@ class OcrReview(ttk.Frame):
         vp.add(low, weight=3)
         # 別ウインドウがあるあいだ、下の画像と操作のボタンの代わりに出す受け入れバー(ここへ子ウインドウを重ねて離すと戻る)
         self.dockbar = make_dockbar(right)
-        # 上段: 範囲の操作 / 下段: 向きとページ全体の読み直し(「転記表に反映」は上部のボタン)
+        # 上段: 範囲の操作 / 下段: 向きとページ全体の読み直し(「切り分けを反映」は上部のボタン)
         bar = ttk.Frame(low)
         bar.pack(fill="x", pady=(6, 2))
         self.view = RegionView(low, self)
@@ -305,7 +312,8 @@ class OcrReview(ttk.Frame):
         self.fill_table()
         self.dtype.set(pg.doc_type)
 
-    NF = len(FIELD_NAMES)
+    NF = len(SHARED_NAMES)
+    KEY_OF = {n: k for k, n in FIELD_COLS}              # 欄の名前 → 行の項目名(変更年月日は自動なので含まない)
 
     def fill_table(self):
         pg = self.page
@@ -320,21 +328,23 @@ class OcrReview(ttk.Frame):
             t, cf = review.region_text(pg, r["box"])
             kind = r.get("kind") or ""
             fields, how = prev[i] if i < len(prev) else ({}, "")
-            if kind in ("所在", "地番"):
+            link = None if kind in ("所在", "地番", "対象外") else self.pj.row_at(self.pid, r["box"])
+            if link:                                       # 転記表の行がある範囲は、その行の値を出す(転記表編集の表と同じ値)
+                fields, how = review_fields(link[1]), "転記表の行と連動"
+            if kind in ("所在", "地番", "対象外"):
                 fv = [""] * self.NF                      # 値は「読み取り文字」の1枠だけ
-            elif kind == "対象外":
-                fv = [""] * self.NF
             else:
-                fv = [fields.get(n, "") for n in FIELD_NAMES]
+                fv = [fields.get(n, "") for n in SHARED_NAMES]
             if kind:
                 kl = kind
             else:
-                det = [n for n in fields if n != "変更年月日"]
+                det = [n for n in fields if n not in SHARED_NAMES[:4]]
                 kl = f"{AUTO}({det[0]})" if det else AUTO
             self.tv.insert("", "end", iid=str(i), values=(
                 i + 1, kl, f"{int(cf * 100)}%" if t else "-", t or "(読み取れた文字なし)", *fv, how))
         if self.sel is not None and self.tv.exists(str(self.sel)):
             self.tv.selection_set(str(self.sel))
+        self.app.update_apply_button()
 
     def _tv_select(self, _=None):
         self._end_edit()
@@ -426,20 +436,33 @@ class OcrReview(ttk.Frame):
         def done(save, v):
             if save and v.strip() != old:
                 self.pj.review_set_text(self.pid, self.regions[i]["box"], v)
-                self.app.status.set("読み取り結果を直しました(「転記表に反映」で行に反映します。直した文字の確度は高です)")
+                self.app.status.set("読み取り結果を直しました(「切り分けを反映」で行を作り直します。直した文字の確度は高です)")
                 self.fill_table()
         self._entry_over(i, "#4", old, done)
 
     def _edit_field(self, i, k):
-        name = FIELD_NAMES[k]
+        name = SHARED_NAMES[k]
+        if name == ADOPTED:
+            self.app.status.set("変更年月日は、登記日 → 原因日 → 受付日 の順で自動に決まります。3つの日付のほうを直してください")
+            return
         old = self.tv.set(str(i), f"f{k}")
 
         def done(save, v):
-            if save and v.strip() != old:
+            if not save or v.strip() == old:
+                return
+            link = self.pj.row_at(self.pid, self.regions[i]["box"])
+            if link:                                      # 転記表の行がある: 行を直す(転記表編集の表にすぐ出る)
+                num, row = link
+                self.pj.edit(num, row.rid, **{self.KEY_OF[name]: v.strip()})
+                self.sel = i
+                self.fill_table()
+                self.app.refresh_rows()
+                self.app.status.set(f"「{name}」の欄を直しました(転記表の行にも反映済みです)")
+            else:                                         # 行がない範囲: 欄の値を持たせ、「切り分けを反映」で行にする
                 self.regions[i].setdefault("vals", {})[name] = v.strip()
                 self.sel = i
                 self._commit()
-                self.app.status.set(f"「{name}」の欄を直しました(「転記表に反映」で行に反映します)")
+                self.app.status.set(f"「{name}」の欄を直しました(「切り分けを反映」で行になります)")
         self._entry_over(i, f"#{5 + k}", old, done)
 
     # ------------------------------------------------------------ 用紙の種類
@@ -533,7 +556,7 @@ class OcrReview(ttk.Frame):
     def _commit(self):
         """切り分けの修正を保存して、表と画像を更新する。"""
         self.pj.review_set_cells(self.pid, self.regions)
-        self.app.status.set("切り分けを修正しました(「転記表に反映」で行に反映します)")
+        self.app.status.set("切り分けを修正しました(「切り分けを反映」で行を作り直します)")
         self.fill_tree_keep()
         self.fill_table()
         self.draw()
@@ -581,7 +604,7 @@ class OcrReview(ttk.Frame):
             if err:
                 messagebox.showerror("読み直しに失敗しました", str(err), parent=self)
                 return
-            self.app.status.set(f"範囲を読み直しました({n}行)。「転記表に反映」で行に反映します")
+            self.app.status.set(f"範囲を読み直しました({n}行)。「切り分けを反映」で行を作り直します")
             if self.winfo_exists() and self.pid == pid:
                 self.fill_table()
         self.app._run_bg(lambda: self.pj.review_reread_region(pid, box), done)
@@ -597,7 +620,7 @@ class OcrReview(ttk.Frame):
             if err:
                 messagebox.showerror("読み直しに失敗しました", str(err), parent=self)
                 return
-            self.app.status.set("ページを読み直しました。「転記表に反映」で行に反映します")
+            self.app.status.set("ページを読み直しました。「切り分けを反映」で行を作り直します")
             if self.winfo_exists():
                 self.fill_tree_keep()
                 if self.pid == pid:
@@ -605,16 +628,29 @@ class OcrReview(ttk.Frame):
         self.app._run_bg(lambda: self.pj.review_reread_page(pid), done)
 
     def apply(self):
-        """読み取り結果と切り分けを使って、転記表の行を作り直す(確認済み・手入力の行は残る)。"""
+        """枠(切り分け)を変えたページの行を、いまの枠と読み取り結果で作り直す。ほかのページの行は変わらない。"""
         if self.app._blocked():
             return
-        self.app.status.set("転記表に反映しています")
+        if not self.pj.dirty_pages:
+            self.app.status.set("枠を変えたページがないので、反映するものはありません")
+            return
+        n = self.pj.hand_rows_on_dirty()
+        if n:
+            ans = messagebox.askyesnocancel(
+                "切り分けを反映", f"枠を変えたページに、手で直した行が {n} 行あります。\n"
+                "はい: 手直しを捨てて、いまの枠から作り直す\nいいえ: 手直しの行は残して、ほかを作り直す\nキャンセル: 反映しない",
+                parent=self)
+            if ans is None:
+                return
+            if ans:
+                self.pj.discard_hand_rows_on_dirty()
+        self.app.status.set("切り分けを反映しています")
 
         def done(_, err):
             if err:
                 messagebox.showerror("反映に失敗しました", str(err), parent=self)
                 return
             self.app._after_replace()
-            self.app.status.set(f"転記表に反映しました。{len(self.pj.parcels)}地番、"
+            self.app.status.set(f"切り分けを反映しました。{len(self.pj.parcels)}地番、"
                                 f"未読領域 {sum(1 for s in self.pj.spots if not s.rid)}箇所")
         self.app._run_bg(lambda: self.pj.analyze(self.app._progress), done)

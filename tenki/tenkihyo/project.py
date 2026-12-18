@@ -17,7 +17,7 @@ from .consistency import finalize, split_meta
 from .dictionary import Dictionary
 from .export_xlsx import export
 from .ingest import file_tag, ingest, rotate_page
-from .model import (DOC_DAICHO, DOC_GENBO, DOC_KYUU, DOC_OTHER, Line, Page, Parcel, Row)
+from .model import (DATE_KEYS, DOC_DAICHO, DOC_GENBO, DOC_KYUU, DOC_OTHER, Line, Page, Parcel, Row, adopt_date)
 from .ocr import KOTEN, LITE, Engine, EngineMissing, detect_rotations
 from .parse_current import parse_certificate
 from .parse_old import doubt_spots, parse_old_pages
@@ -41,6 +41,7 @@ class Project:
     def __init__(self, settings: Settings = None, work: Path = None):
         ensure_dirs()
         self.settings = settings or Settings.load()
+        self.dirty_pages = set()                 # 枠(切り分け)・読み取り結果を変えて、まだ行に反映していないページ
         self.work = Path(work) if work else DATA_DIR / "work"
         self.work.mkdir(parents=True, exist_ok=True)
         self.pages: List[Page] = []
@@ -62,7 +63,7 @@ class Project:
              "parcels": {k: asdict(v) for k, v in self.parcels.items()},
              "spots": [asdict(s) for s in self.spots], "notes": self.notes,
              "deleted": [{"parcel": d["parcel"], "row": asdict(d["row"])} for d in self.deleted],
-             "addresses": self.addresses}
+             "addresses": self.addresses, "dirty_pages": sorted(self.dirty_pages)}
         (self.work / "project.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
 
     def load(self) -> bool:
@@ -86,6 +87,7 @@ class Project:
         self.spots = [aiset.Spot(**s) for s in d["spots"]]
         self.notes = d.get("notes", [])
         self.addresses = dict(d.get("addresses") or {})
+        self.dirty_pages = set(d.get("dirty_pages") or [])
         if "addresses" not in d and d.get("address"):      # 以前の形式(全地番で1つ)は、各地番に引き継ぐ
             self.addresses = {k: d["address"] for k in self.parcels}
         n = 0
@@ -266,6 +268,7 @@ class Project:
         """読み込み済みのデータをすべて消す(新規にやり直す)。"""
         self.pages, self.parcels, self.spots, self.notes, self.deleted = [], {}, [], [], []
         self.addresses = {}
+        self.dirty_pages = set()
         shutil.rmtree(self.work / "pages", ignore_errors=True)
         shutil.rmtree(self.work / "cache", ignore_errors=True)
         self.save()
@@ -372,6 +375,7 @@ class Project:
         self.notes = self._finalize()
         self.find_spots()
         self.auto_address()
+        self.dirty_pages.clear()                   # 枠の変更は、ここで行に反映された
         self.save()
 
     # ------------------------------------------------ 所在・地番の修正
@@ -494,11 +498,37 @@ class Project:
     def page_of(self, pid: str) -> Optional[Page]:
         return next((p for p in self.pages if p.pid == pid), None)
 
+    def mark_dirty(self, pid: str):
+        self.dirty_pages.add(pid)
+
+    def row_at(self, pid: str, box):
+        """そのページの、その枠に対応する転記表の行 (地番, Row)。なければ None。"""
+        if not pid or box is None:
+            return None
+        key = (pid, tuple(int(v) for v in box))
+        for num, pc in self.parcels.items():
+            for r in pc.rows:
+                if not r.meta.get("skip") and self._key(r) == key:
+                    return num, r
+        return None
+
+    def hand_rows_on_dirty(self) -> int:
+        """枠を変えたページにある、手で直した行(手入力を除く)の数。作り直すと上書きされる。"""
+        return sum(1 for pc in self.parcels.values() for r in pc.rows
+                   if r.page in self.dirty_pages and not r.meta.get("manual")
+                   and (r.approved or r.meta.get("keep")))
+
+    def discard_hand_rows_on_dirty(self):
+        for pc in self.parcels.values():
+            pc.rows = [r for r in pc.rows if not (r.page in self.dirty_pages and not r.meta.get("manual")
+                                                  and (r.approved or r.meta.get("keep")))]
+
     def review_rotate(self, pid: str, degrees_cw: int):
         """向きを直す。読み取り結果と切り分けは破棄(読み直しは手動)。この画面から反映するまで転記表の行は変えない。"""
         p = self.page_of(pid)
         if p:
             review.rotate_reset(p, degrees_cw)
+            self.dirty_pages.add(pid)
             self.save()
 
     def review_set_text(self, pid: str, box, text: str):
@@ -506,6 +536,7 @@ class Project:
         p = self.page_of(pid)
         if p:
             review.set_region_text(p, box, text)
+            self.dirty_pages.add(pid)
             self.save()
 
     def review_set_cells(self, pid: str, cells: Optional[List[dict]]):
@@ -514,17 +545,21 @@ class Project:
         if p:
             p.cells = None if cells is None else [{"box": [int(v) for v in c["box"]], "kind": c.get("kind", "")}
                                                   for c in cells]
+            self.dirty_pages.add(pid)
             self.save()
 
     def review_reread_page(self, pid: str, log=None):
         p = self.page_of(pid)
         if p:
             review.reread_page(self.settings, p, self.work, log)
+            self.dirty_pages.add(pid)
             self.save()
 
     def review_reread_region(self, pid: str, box, log=None) -> int:
         p = self.page_of(pid)
         n = review.reread_region(self.settings, p, box, self.work, log) if p else 0
+        if p:
+            self.dirty_pages.add(pid)
         self.save()
         return n
 
@@ -672,10 +707,13 @@ class Project:
                 old = getattr(r, k)
                 if old != v:
                     kind = {"owner": "name", "hyoji": "name", "chimoku": "chimoku", "date": "date",
+                            "date_toki": "date", "date_gen": "date", "date_uke": "date",
                             "merge": "merge", "split": "split", "kanchi": "kanchi"}.get(k)
                     if kind:
                         learn.append((kind, old, v))
                     setattr(r, k, v)
+                    if k in DATE_KEYS:
+                        adopt_date(r)                  # 変更年月日は、登記日 → 原因日 → 受付日 の順で自動に決まる
             if order is not None:
                 r.meta["order"] = order.strip()
                 r.meta["order_fixed"] = bool(order.strip())
@@ -703,6 +741,7 @@ class Project:
             v = (v or "").strip()
             if v:
                 setattr(r, k, v)
+        adopt_date(r)
         if r.split:
             self._split_meta(r, r.split, parcel)
         src = self.src_of(r)

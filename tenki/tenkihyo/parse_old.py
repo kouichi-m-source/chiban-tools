@@ -7,7 +7,7 @@ from typing import List
 from .consistency import SEP
 from . import layout
 from .dictionary import CHIMOKU
-from .model import DOC_DAICHO, Line, Page, Parcel, Row
+from .model import DATE_FIELDS, DOC_DAICHO, Line, Page, Parcel, Row, adopt_date
 from .textutil import clean_name, find_parcels, to_new_chars
 from .wareki import find_dates, norm
 
@@ -101,33 +101,35 @@ def _bands(page: Page, lines: List[Line]):
     return out
 
 
-def _pick_dates(blines: List[Line], prefer: str):
-    """範囲内の日付から変更年月日を決める。prefer: 'uketsuke'(甲区=受付日) / 'genin'(表題部=原因日)。
-    戻り値 (採用日, その他の日付の説明)"""
+def _pick_dates(blines: List[Line], prefer: str = ""):
+    """範囲内の日付を、受付日・原因日・登記日に振り分ける。戻り値 ((登記日, 原因日, 受付日), 振り分けられなかった日付の説明)
+    日付のあとに「受付」があれば受付日、「登記」があれば登記日、前に「原因」があれば原因日。
+    どれとも分からない日付は、原因日が空ならその日付を原因日にする(旧登記簿・台帳の日付は多くが原因の日付のため)。"""
     found = []          # (code, 種類)
     for l in blines:
         t = norm(l.text)
         for code, span, *_ in find_dates(l.text):
             tail = t[span[1]:span[1] + 6] if span[1] <= len(t) else ""
             head = t[max(0, span[0] - 6):span[0]]
-            if "受付" in tail or "登記" in tail[:3] and "受付" not in head:
+            if "受付" in tail:
                 kind = "受付"
+            elif "登記" in tail[:3] and "受付" not in head:
+                kind = "登記"
             elif "原因" in head or "原因" in t[:4]:
                 kind = "原因"
             else:
                 kind = "他"
             found.append((code, kind))
     if not found:
-        return "", ""
-    order = ("受付", "他", "原因") if prefer == "uketsuke" else ("原因", "他", "受付")
-    chosen = None
-    for k in order:
-        chosen = next((f for f in found if f[1] == k), None)
-        if chosen:
-            break
-    chosen = chosen or found[0]
-    others = [f"{k} {c}" for c, k in found if c != chosen[0]]
-    return chosen[0], ("；".join(dict.fromkeys(others)))
+        return ("", "", ""), ""
+    toki = next((c for c, k in found if k == "登記"), "")
+    gen = next((c for c, k in found if k == "原因"), "")
+    uke = next((c for c, k in found if k == "受付"), "")
+    if not gen:
+        gen = next((c for c, k in found if k == "他"), "")
+    used = {toki, gen, uke}
+    others = [f"{k} {c}" for c, k in found if c not in used]
+    return (toki, gen, uke), "；".join(dict.fromkeys(others))
 
 
 SEC_HYO, SEC_KOU, SEC_OTSU = "表題部", "甲区", "乙区"
@@ -289,7 +291,8 @@ def page_units(pg: Page, lines: List[Line]):
     return units
 
 
-FIELD_COLS = (("date", "変更年月日"), ("merge", "合筆"), ("split", "分筆"), ("chimoku", "地目変更"),
+ADOPTED = "変更年月日"                          # 3つの日付から自動で決まる(表示だけ。直接は直さない)
+FIELD_COLS = tuple((k, n) for n, k in DATE_FIELDS) + (("merge", "合筆"), ("split", "分筆"), ("chimoku", "地目変更"),
               ("kanchi", "換地処分"), ("owner", "所有権移転"), ("hyoji", "表示変更"))
 FIELD_NAMES = [n for _, n in FIELD_COLS]
 
@@ -298,7 +301,7 @@ def row_fields(r) -> dict:
     """行(Row)を、転記表の欄の名前ごとの文字にする。分筆は地番の読みから「○から分筆」「○に分筆」の形で見せる。"""
     if r is None:
         return {}
-    out = {}
+    out = {ADOPTED: r.date}
     for k, n in FIELD_COLS:
         v = getattr(r, k, "") or ""
         if k == "split" and not v:
@@ -324,11 +327,15 @@ def apply_vals(pg: Page, r, vals: dict, box, order_no, fk, bl):
     for k, n in FIELD_COLS:
         if n in vals:
             setattr(r, k, vals[n].strip())
+            if k.startswith("date_"):
+                adopt_date(r)
             if k == "split":
                 r.meta.pop("split_from", None)
                 r.meta.pop("split_targets", None)
             if k == "merge":
                 r.meta.pop("merge_in", None)
+    if vals.get(ADOPTED) and not any(vals.get(n) for _, n in DATE_FIELDS):    # 以前の保存ファイルの「変更年月日」の直し
+        r.date = vals[ADOPTED].strip()
     r.meta.pop("skip", None)
     r.flags = [f for f in r.flags if "読み取れない" not in f and "読み取り" not in f]
     r.flags.append("表の中で直した値")
@@ -392,7 +399,8 @@ def unit_row(pg: Page, bl, box, sct, order_no, reg, fk, is_dai):
         r = Row(owner=nm, conf="低", note="台帳の所有者欄の候補")
     if r is None:
         return None
-    r.date, others = _pick_dates(bl, prefer)
+    (r.date_toki, r.date_gen, r.date_uke), others = _pick_dates(bl, prefer)
+    adopt_date(r)
     if others:
         r.note = (r.note + " " if r.note else "") + "ほかの日付: " + others
     if not r.date:

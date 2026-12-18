@@ -3,7 +3,7 @@
 import re
 from typing import List, Tuple
 
-from .model import Line, Page, Parcel, Row
+from .model import Line, Page, Parcel, Row, adopt_date
 from .textutil import clean_name, find_parcels, norm_hyphen
 from .wareki import find_dates, norm
 
@@ -129,9 +129,8 @@ def parse_hyodai(items) -> Tuple[List[Row], List[str], str]:
         reg_date = dates[-1][0] if len(dates) > 1 else ""
         row = Row(source=f"現行 {pg.pid}", page=pg.pid, conf="高",
                   box=(min(l.x0 for l in ent), y_top, max(l.x1 for l in ent), y_bot))
-        row.date = cause_date or reg_date
-        if not cause_date and reg_date:
-            row.note = "原因日なし。登記の日付を採用"
+        row.date_gen, row.date_toki = cause_date, reg_date       # 表題部: 原因日と、〔登記の日付〕
+        adopt_date(row)
         # 地目: この記載と同じ高さにある地目
         near = [c for c in chimoku_lines if y_top - 12 <= c.y0 <= y_bot + 4]
         # 先頭行に近いものを優先
@@ -251,16 +250,16 @@ def parse_koku(items) -> Tuple[List[Row], List[str]]:
             continue                        # 中身のない雑音(順位番号らしき点・線)
         row = Row(source=f"現行 {p.pid}", page=p.pid, conf="高",
                   box=(s.x0, s.y0, max(l.x1 for l in blk + [s]), max(l.y1 for l in blk + [s])))
-        row.date = dates[0][0] if dates else ""
-        if not row.date:     # 受付が「余白」の行は、権利者欄の「○年○月○日登記」を使う
+        row.date_uke = dates[0][0] if dates else ""            # 甲区: 受付日
+        if not row.date_uke:     # 受付が「余白」の行は、権利者欄の「○年○月○日登記」(=登記日)を使う
             for l in owner_col:
                 tt = norm(l.text)
                 if not tt.startswith("原因") and re.search(r"登記$", tt):
                     dd = find_dates(tt)
                     if dd:
-                        row.date = dd[0][0]
+                        row.date_toki = dd[0][0]
                         break
-        if not row.date:
+        if not (row.date_uke or row.date_toki):
             row.flags.append("受付年月日を読み取れない")
             row.conf = "低"
         if strict:
@@ -283,6 +282,8 @@ def parse_koku(items) -> Tuple[List[Row], List[str]]:
         cd = find_dates(cause)
         if cd:
             row.meta["cause_date"] = cd[0][0]
+            row.date_gen = cd[0][0]                              # 原因日(権利者その他の事項の「原因」)
+        adopt_date(row)
         _fill_koku(row, purpose, owner_col, otext)
         rows.append(row)
     return rows, skipped

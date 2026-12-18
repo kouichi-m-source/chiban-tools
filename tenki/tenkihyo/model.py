@@ -7,6 +7,14 @@ from typing import Dict, List, Optional
 COLS = ["変更年月日", "合筆", "分筆", "地目変更", "換地処分", "所有権移転", "表示変更"]
 COL_KEYS = ["date", "merge", "split", "chimoku", "kanchi", "owner", "hyoji"]
 CONF_ORDER = {"低": 0, "中": 1, "高": 2}
+# 日付は3種を区別して持つ。転記表Excelや変遷図に出す変更年月日は1つで、登記日 → 原因日 → 受付日 の順で最初にあるものを採用する
+DATE_KEYS = ("date_toki", "date_gen", "date_uke")                 # 採用の優先順位
+DATE_NAMES = {"date_toki": "登記日", "date_gen": "原因日", "date_uke": "受付日"}
+DATE_FIELDS = [(DATE_NAMES[k], k) for k in DATE_KEYS]             # [(表示名, キー)] 優先順位の順
+# OCR読み取り結果確認の表と、転記表編集の表に共通の列(名前・並び・幅)。変更年月日は3つの日付から自動で決まる表示専用の列
+SHARED_COLS = [("変更年月日", 92), ("登記日", 84), ("原因日", 84), ("受付日", 84), ("合筆", 90), ("分筆", 100),
+               ("地目変更", 80), ("換地処分", 80), ("所有権移転", 150), ("表示変更", 110)]
+SHARED_NAMES = [n for n, _ in SHARED_COLS]
 
 DOC_GENBO = "現行登記簿"
 DOC_KYUU = "旧登記簿"
@@ -53,7 +61,10 @@ class Page:
 @dataclass
 class Row:
     """転記表の1行。"""
-    date: str = ""
+    date: str = ""                # 変更年月日(採用した日付。下の3つから自動で決まる。直接は直さない)
+    date_uke: str = ""            # 受付日
+    date_gen: str = ""            # 原因日
+    date_toki: str = ""           # 登記日
     merge: str = ""
     split: str = ""
     chimoku: str = ""
@@ -76,6 +87,31 @@ class Row:
             if getattr(self, k):
                 return c
         return ""
+
+
+def adopt_date(r: "Row") -> str:
+    """変更年月日を、登記日 → 原因日 → 受付日 の順で最初にある日付にする(月日が空なら年だけ等、読めた分だけ採用)。
+    3つとも空なら、いまの変更年月日はそのまま(以前のファイルの行など)。"""
+    for k in DATE_KEYS:
+        v = getattr(r, k)
+        if v:
+            r.date = v
+            break
+    return r.date
+
+
+def date_memo(r: "Row") -> str:
+    """日付が2種類以上あるときの、Excelの確認メモ(備考)用の文。採用した日付と、ほかの日付を残す。"""
+    have = [(DATE_NAMES[k], getattr(r, k)) for k in DATE_KEYS if getattr(r, k)]
+    if len(have) < 2:
+        return ""
+    return f"変更年月日は{have[0][0]}を採用(" + " / ".join(f"{n} {v}" for n, v in have) + ")"
+
+
+def copy_dates(src: "Row", dst: "Row") -> None:
+    dst.date = src.date
+    for k in DATE_KEYS:
+        setattr(dst, k, getattr(src, k))
 
 
 @dataclass

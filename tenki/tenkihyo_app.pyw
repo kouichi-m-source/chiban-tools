@@ -20,13 +20,13 @@ from tenkihyo.config import DATA_DIR, Settings, ensure_dirs
 from tenkihyo.dialogs import AiPreview, DictionaryWindow, register_glyph
 from tenkihyo.dictionary import find_similar
 from tenkihyo.helptext import TOPICS
-from tenkihyo.model import COLS, COL_KEYS, DOC_TYPES
+from tenkihyo.model import COLS, COL_KEYS, DATE_FIELDS, DOC_TYPES, SHARED_COLS, Row, adopt_date
 from tenkihyo.project import Project
 from tenkihyo.textutil import unique_path
 from tenkihyo.imgview import PageView
 from tenkihyo.review_ui import OcrReview
 from tenkihyo.dockwin import DragDock, make_dockbar, point_over_bar, set_bar_hot
-from tenkihyo.widgets import BusyBar, Card, DropButton, RoundButton, RoundToggle, SlideTabs
+from tenkihyo.widgets import BusyBar, Card, DropButton, GridLines, RoundButton, RoundToggle, SlideTabs
 
 ensure_dirs()
 LOG = DATA_DIR / "logs" / "error.log"
@@ -207,6 +207,10 @@ class Viewer(DragDock, tk.Toplevel):
 
 
 # ====================================================================== 本体
+# 行の修正・追加の入力欄: 3つの日付(登記日・原因日・受付日。変更年月日はここから自動で決まる)と、転記表の各欄
+EDIT_FIELDS = list(DATE_FIELDS) + list(zip(COLS[1:], COL_KEYS[1:]))
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -343,6 +347,7 @@ class App(tk.Tk):
         self._fill_spots()
         if getattr(self, "review", None) is not None:
             self.review.refresh()                       # 開き直し・新規・解析のやり直しのあとの表示
+        self.update_apply_button()
 
     def on_close(self):
         if not self._confirm_discard("終了"):
@@ -538,8 +543,8 @@ class App(tk.Tk):
         # 同じ行の右隣: 2つの画面を切り替える(いま選んでいる側が札で分かり、切り替えると画面が横へ滑る)。ボタン同士より広く空ける
         self.tabs = SlideTabs(top, ["OCR読み取り結果確認", "転記表編集"], self._tab_pos, self._tab_selected, selected=0)
         self.tabs.pack(side="left", padx=(48, 0))
-        # 「転記表に反映」は、OCR読み取り結果確認の画面のときだけ「転記表編集」と「使い方」の間に出る
-        self.btn_apply = RoundButton(top, "転記表に反映", lambda: self.review.apply(), tone="green")
+        # 「切り分けを反映」は、OCR読み取り結果確認の画面のときだけ「転記表編集」と「使い方」の間に出る
+        self.btn_apply = RoundButton(top, "切り分けを反映", lambda: self.review.apply(), tone="green")
         self.btn_apply.pack(side="left", padx=(24, 0))
         self.stage = tk.Frame(self, highlightthickness=0, borderwidth=0)
         self.stage.pack(fill="both", expand=True)
@@ -548,6 +553,7 @@ class App(tk.Tk):
         self._tab_pos(0.0)
         self.review = OcrReview(self.page_ocr, self)
         self.review.pack(fill="both", expand=True)
+        self.update_apply_button()
         pw = ttk.PanedWindow(self.page_edit, orient="horizontal")
         pw.pack(fill="both", expand=True, padx=6, pady=6)
         left = ttk.Frame(pw)
@@ -575,7 +581,7 @@ class App(tk.Tk):
             relx=1.0, x=-2, y=0, anchor="ne")
         # --- 転記表の行
         t1 = card.body("rows")
-        cols = ["確度", "順位番号"] + COLS + ["元ファイル(頁)", "要確認の理由"]
+        cols = ["確度", "順位番号"] + [n for n, _ in SHARED_COLS] + ["元ファイル(頁)", "要確認の理由"]      # 欄はOCR確認の表と共通
         st = ttk.Style()
         lh = tkfont.nametofont("TkDefaultFont").metrics("linespace")
         st.configure("Tall.Treeview", rowheight=int(lh * 2.2) + 6)
@@ -612,13 +618,14 @@ class App(tk.Tk):
         tf = ttk.Frame(t1)
         tf.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(tf, columns=cols, show="headings", height=4, style="Tall.Treeview")
-        for c, w in zip(cols, (44, 76, 92, 64, 90, 72, 72, 150, 90, 164, 232)):
+        for c, w in zip(cols, [44, 76] + [w for _, w in SHARED_COLS] + [164, 232]):
             self.tree.heading(c, text=c)
             last = c == "要確認の理由"
             self.tree.column(c, width=w, anchor="w", stretch=last, minwidth=w)
         sy = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         sx = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)
         self.tree.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
+        GridLines(self.tree, yscroll=sy, xscroll=sx)                # セルを分ける薄い線
         sy.pack(side="right", fill="y")
         sx.pack(side="bottom", fill="x")
         self.tree.pack(fill="both", expand=True)
@@ -644,6 +651,7 @@ class App(tk.Tk):
             self.stree.heading(c, text=c)
             self.stree.column(c, width=w)
         self.stree.pack(fill="both", expand=True)
+        GridLines(self.stree)                                       # セルを分ける薄い線
         self.stree.bind("<<TreeviewSelect>>", lambda e: self._show_spot())
         self.stree.bind("<Double-1>", lambda e: self.add_from_spot())
         card.fit()
@@ -861,6 +869,21 @@ class App(tk.Tk):
             if sel and self.tree.exists(sel[0]):
                 self.tree.selection_set(sel[0])
 
+    def refresh_rows(self):
+        """OCR確認で行の値を直したあと、転記表編集の表も作り直す(選択は保つ)。"""
+        sel = self.tree.selection()
+        self._fill_rows()
+        self._fill_parcels()
+        for i in sel:
+            if self.tree.exists(i):
+                self.tree.selection_set(i)
+
+    def update_apply_button(self):
+        """「切り分けを反映」は、枠を変えたページがあるときだけ押せる(ないときは薄い灰色)。"""
+        b = getattr(self, "btn_apply", None)
+        if b is not None:
+            b.set_enabled(bool(self.pj.dirty_pages))
+
     def _fill_rows(self):
         self.tree.delete(*self.tree.get_children())
         self.reason_full.set("")
@@ -871,7 +894,7 @@ class App(tk.Tk):
         for r in self.pj.parcels[self.cur_parcel].rows:
             if r.meta.get("skip"):
                 continue
-            vals = [r.conf, r.meta.get("order", ""), r.date] + [getattr(r, k) for k in COL_KEYS[1:]] + [
+            vals = [r.conf, r.meta.get("order", ""), r.date] + [getattr(r, k) for _, k in DATE_FIELDS] + [getattr(r, k) for k in COL_KEYS[1:]] + [
                 self.pj.src_of(r), self._wrap("；".join(r.flags), w)]
             self.tree.insert("", "end", iid=str(r.rid), values=vals, tags=(r.conf,))
 
@@ -1091,6 +1114,24 @@ class App(tk.Tk):
         if box:
             v.after(300, v.goto_box)
 
+    def _adopted_label(self, dlg, row, ents, current):
+        """「変更年月日(自動)」の表示。3つの日付を入力すると、登記日 → 原因日 → 受付日 の順で採用した日付に変わる(直接は直せない)。"""
+        ttk.Label(dlg, text="変更年月日(自動)").grid(row=row, column=0, sticky="e", padx=4, pady=2)
+        var = tk.StringVar(value=current)
+        ttk.Label(dlg, textvariable=var, foreground="#1F4E79").grid(row=row, column=1, sticky="w", padx=4)
+
+        def upd(_=None):
+            tmp = Row(date=current)
+            for _n, k in DATE_FIELDS:
+                setattr(tmp, k, ents[k].get().strip())
+            adopt_date(tmp)
+            used = next((n for n, k in DATE_FIELDS if getattr(tmp, k)), "")
+            var.set(f"{tmp.date}  ({used}を採用)" if used else tmp.date)
+        for _n, k in DATE_FIELDS:
+            ents[k].bind("<KeyRelease>", upd, add="+")
+        upd()
+        return var
+
     def edit_row(self):
         r = self._row()
         if not r:
@@ -1109,7 +1150,7 @@ class App(tk.Tk):
         eo = ttk.Entry(dlg, width=12)
         eo.insert(0, r.meta.get("order", ""))
         eo.grid(row=2, column=1, sticky="w", padx=4)
-        for i, (c, k) in enumerate(zip(COLS, COL_KEYS)):
+        for i, (c, k) in enumerate(EDIT_FIELDS):
             ttk.Label(dlg, text=c).grid(row=i + 3, column=0, sticky="e", padx=4, pady=2)
             e = ttk.Entry(dlg, width=56)
             e.insert(0, getattr(r, k))
@@ -1117,7 +1158,9 @@ class App(tk.Tk):
             ents[k] = e
         if r.page and r.box:
             self._candidates(head, r.page, r.box, ents)
-        n = len(COLS) + 3
+        n = len(EDIT_FIELDS) + 3
+        adopted = self._adopted_label(dlg, n, ents, r.date)
+        n += 1
         if r.flags:
             ttk.Label(dlg, text="要確認の理由: " + "；".join(r.flags), wraplength=520, justify="left",
                       foreground="#7A3E00").grid(row=n, column=0, columnspan=2, sticky="w", padx=6, pady=2)
@@ -1139,6 +1182,8 @@ class App(tk.Tk):
             dlg.destroy()
             self._fill_rows()
             self._fill_parcels()
+            if getattr(self, "review", None) is not None:
+                self.review.fill_table()                  # OCR確認の表も、同じ行の値に合わせる
         ttk.Button(bf, text="保存", command=save).pack(side="left", padx=(14, 0))
 
     def add_row_dialog(self, parcel=None, pid="", box=None):
@@ -1166,14 +1211,16 @@ class App(tk.Tk):
         ttk.Label(dlg, text="順位番号(出力には出ません・空欄可)").grid(row=3, column=0, sticky="e", padx=4, pady=2)
         eo = ttk.Entry(dlg, width=12)
         eo.grid(row=3, column=1, sticky="w", padx=4)
-        for i, (c, k) in enumerate(zip(COLS, COL_KEYS)):
+        for i, (c, k) in enumerate(EDIT_FIELDS):
             ttk.Label(dlg, text=c).grid(row=i + 4, column=0, sticky="e", padx=4, pady=2)
             e = ttk.Entry(dlg, width=56)
             e.grid(row=i + 4, column=1, padx=4)
             ents[k] = e
         if pid and box:
             self._candidates(thbox, pid, box, ents)
-        n = len(COLS) + 4
+        n = len(EDIT_FIELDS) + 4
+        self._adopted_label(dlg, n, ents, "")
+        n += 1
         ttk.Label(dlg, text="日付は S45.9.11 / S45. / M30 の形。分岐は「1，2，3へ」「1から」。").grid(
             row=n, column=0, columnspan=2)
 
@@ -1181,7 +1228,7 @@ class App(tk.Tk):
             if not cp.get().strip():
                 messagebox.showwarning("行を追加", "地番を入れてください。")
                 return
-            if not any(e.get().strip() for k, e in ents.items() if k != "date"):
+            if not any(e.get().strip() for k, e in ents.items() if not k.startswith("date_")):
                 messagebox.showwarning("行を追加", "日付以外の欄を1つは入れてください。")
                 return
             sel = pc.get().split()[0] if pc.get() else pid
