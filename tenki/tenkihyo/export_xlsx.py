@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""転記表Excelの出力。元の転記表の様式(1地番=1シート・A〜G列・5行目から。2行目に所在と地番)を雛形から複製して保つ。"""
+"""転記表Excelの出力。1地番=1シート・A〜G列。1行目に所在と地番、2〜3行目が見出し、4行目からデータ(雛形から複製して様式を保つ)。"""
 import math
 import unicodedata
 from copy import copy
@@ -17,7 +17,7 @@ FILL = {"低": "F8CBAD", "中": "FFF2CC"}
 BAD = '[]:*?/\\'
 
 
-DATA_ROW = 5                                        # データの開始行(1行目: 登記地番、2行目: 所在・地番、3〜4行目: 見出し)
+DATA_ROW = 4                                        # データの開始行(1行目: 所在・地番、2〜3行目: 見出し)
 
 
 def sheet_title(num: str, used) -> str:
@@ -45,47 +45,26 @@ def _fit_height(ws, r: int):
         ws.row_dimensions[r].height = 18.75 * lines
 
 
-def export(parcels: Dict[str, Parcel], out_path: str, settings: Settings, base_xlsx: Optional[str] = None,
-           notes=None, addresses: Optional[Dict[str, str]] = None) -> str:
-    """base_xlsx を指定すると、その転記表のコピーに地番シートを追加・置換する(他のシートは触らない)。"""
-    wb = openpyxl.load_workbook(base_xlsx or TEMPLATE)
-    tpl_wb = openpyxl.load_workbook(TEMPLATE)
-    tws = tpl_wb["様式"]
-    # 雛形シートを出力ブックへ複製。base_xlsx の「様式」は古い並び(2行目が見出し)かもしれないので使わず、いつも新しい様式を使う
-    base_has_tpl = "様式" in wb.sheetnames
-    if base_has_tpl:
-        wb["様式"].title = "様式(旧)"
-    tpl = wb.create_sheet("様式")
-    for row in tws.iter_rows():
-        for c in row:
-            n = tpl.cell(c.row, c.column, c.value)
-            if c.has_style:
-                n._style = copy(c._style)
-    for k, d in tws.column_dimensions.items():
-        tpl.column_dimensions[k].width = d.width
-    for mr in tws.merged_cells.ranges:
-        tpl.merge_cells(str(mr))
-    tpl.sheet_properties.tabColor = copy(tws.sheet_properties.tabColor)
+def export(parcels: Dict[str, Parcel], out_path: str, settings: Settings, notes=None,
+           addresses: Optional[Dict[str, str]] = None) -> str:
+    """転記表Excelを新しいブックとして出力する(既存のブックへの追記はしない)。"""
+    wb = openpyxl.load_workbook(TEMPLATE)
+    tpl = wb["様式"]
     used = set(wb.sheetnames)
     memo = []
     for num, p in parcels.items():
-        name = num
-        if name in wb.sheetnames:
-            del wb[name]
-            used.discard(name)
         name = sheet_title(num, used)
         used.add(name)
         ws = wb.copy_worksheet(tpl)
         ws.title = name
         ws.freeze_panes = f"A{DATA_ROW}"
         addr = settings.address_prefix if addresses is None else addresses.get(num, "")
-        ws["B1"] = f"{addr}{num}"
-        ws["B2"] = addr                 # 2行目: 所在(1地番に1つ)と地番
-        ws["D2"] = num
+        ws["B1"] = addr                 # 1行目: 所在(1地番に1つ)と地番
+        ws["D1"] = num
         wid = lambda col: ws.column_dimensions[col].width or 8.43
         n2 = max(math.ceil(_width(addr) / max(wid("B"), 1)), math.ceil(_width(num) / max(wid("D") + wid("E"), 1)), 1)
         if n2 > 1:
-            ws.row_dimensions[2].height = 18.75 * n2
+            ws.row_dimensions[1].height = 18.75 * n2
         last = ws.max_row
         r0 = DATA_ROW
         data_rows = [r for r in p.rows if not r.meta.get("skip")]
@@ -111,12 +90,7 @@ def export(parcels: Dict[str, Parcel], out_path: str, settings: Settings, base_x
         for s in p.skipped:
             if not any(s in m[5] for m in memo if m[0] == num):
                 memo.append((num, "", "対象外の記載", "", "", s, "", "", ""))
-    keep_old = base_has_tpl and base_xlsx and "様式" in openpyxl.load_workbook(base_xlsx).sheetnames
-    del wb["様式"]                                       # 新しく作った雛形の複製
-    if keep_old:
-        wb["様式(旧)"].title = "様式"                    # 元の転記表にあった「様式」シートは、そのまま残す
-    elif "様式(旧)" in wb.sheetnames:
-        del wb["様式(旧)"]
+    del wb["様式"]                                       # 雛形の複製元
     # 確認メモ(転記表の様式は崩さず、別シートに要確認事項をまとめる)
     if "確認メモ" in wb.sheetnames:
         del wb["確認メモ"]

@@ -70,3 +70,16 @@ def clean_name(s: str) -> str:
 
 def only_cjk_digits(s: str) -> str:
     return kan_text_to_arabic(s)
+
+
+def unique_path(path) -> str:
+    """同じ名前のファイルがあれば上書きせず、Windows標準の形で「名前 (1).xlsx」「名前 (2).xlsx」…にする。"""
+    import os
+    p = str(path)
+    if not os.path.exists(p):
+        return p
+    stem, ext = os.path.splitext(p)
+    n = 1
+    while os.path.exists(f"{stem} ({n}){ext}"):
+        n += 1
+    return f"{stem} ({n}){ext}"

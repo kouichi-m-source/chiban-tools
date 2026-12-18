@@ -301,9 +301,13 @@ class Dictionary:
         wb = openpyxl.load_workbook(xlsx_path, data_only=True)
         n0 = len(self.rows)
         for ws in wb.worksheets:
-            if ws["A1"].value != "登記地番":
+            a1, a2 = ws["A1"].value, ws["A2"].value
+            if a1 == "所在":
+                first = 4                                         # いまの様式: 1行目が所在・地番、データは4行目から
+            elif a1 == "登記地番":
+                first = 5 if a2 == "所在" else 4                  # 以前の様式(1行目が登記地番)も読める
+            else:
                 continue
-            first = 5 if ws["A2"].value == "所在" else 4          # 新しい様式は2行目が所在・地番、データは5行目から
             for r in range(first, ws.max_row + 1):
                 for col, kind in ((4, "chimoku"), (6, "name"), (7, "name")):
                     v = ws.cell(r, col).value

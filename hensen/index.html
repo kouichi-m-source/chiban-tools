@@ -476,6 +476,10 @@ function guessTitle(prefix){
 }
 // 転記表のシート(二次元配列)から、2行目の「所在」「地番」を読む。新しい様式: A2=所在 B2=値 C2=地番 D2=値(データは5行目から)。旧様式ならnl=false
 function sheetHead(rows){
+  // いまの様式(ver 3): 1行目が A=所在 B=値 C=地番 D=値、2〜3行目が見出し、データは4行目から
+  const c0=(r,c)=>{const v=rows[r]&&rows[r][c];return v==null?'':normStr(v).trim()};
+  if(c0(0,0).replace(/\s/g,'')==='所在'&&c0(0,2).replace(/\s/g,'')==='地番')
+    return {hr:0,hc:0,nl:true,v3:true,ds:3,addr:c0(0,1),pno:c0(0,3)};
   let hr=-1,hc=-1;
   for(let r=0;r<Math.min(rows.length,8)&&hr<0;r++)for(let c=0;c<(rows[r]||[]).length;c++)if(normStr(rows[r][c]).replace(/\s/g,'')==='登記地番'){hr=r;hc=c;break}
   if(hr<0)return null;
@@ -499,7 +503,7 @@ function importWorkbook(wb,XL){
     const hd=sheetHead(rows);
     if(!hd){info.skipped.push(sn);return}
     const {hr,hc}=hd;
-    let b1='';for(let c=hc+1;c<rows[hr].length;c++){const v=normStr(rows[hr][c]).trim();if(v){b1=v;break}}
+    let b1=hd.v3?(hd.addr+hd.pno):'';if(!hd.v3)for(let c=hc+1;c<rows[hr].length;c++){const v=normStr(rows[hr][c]).trim();if(v){b1=v;break}}
     const ad=splitAddr(b1);
     const excl=/除外/.test(sn)||/除外/.test(b1);
     const sname=normStr(sn).replace(/[（(][^）)]*除外[^）)]*[）)]/g,'').replace(/除外/g,'');
@@ -523,7 +527,7 @@ function importWorkbook(wb,XL){
     sheets.push({sn,id,rows,excl,memo,label:id,hr,ds:hd.ds,addr:saddr});
   });
   info.sheets=sheets.length;
-  if(!sheets.length)throw new Error('「登記地番」で始まる地番シートが見つかりませんでした');
+  if(!sheets.length)throw new Error('地番シート(1行目が「所在」「地番」の形、または以前の「登記地番」で始まる形)が見つかりませんでした');
   const known=new Set(sheets.map(s=>s.id));
   const resolve=t=>{
     if(aliasMap.has(t)&&!known.has(t))return aliasMap.get(t);

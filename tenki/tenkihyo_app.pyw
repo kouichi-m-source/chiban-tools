@@ -22,6 +22,7 @@ from tenkihyo.dictionary import find_similar
 from tenkihyo.helptext import TOPICS
 from tenkihyo.model import COLS, COL_KEYS, DOC_TYPES
 from tenkihyo.project import Project
+from tenkihyo.textutil import unique_path
 from tenkihyo.imgview import PageView
 from tenkihyo.review_ui import OcrReview
 from tenkihyo.dockwin import DragDock, make_dockbar, point_over_bar, set_bar_hot
@@ -1375,13 +1376,11 @@ class App(tk.Tk):
             return
         f = filedialog.asksaveasfilename(defaultextension=".xlsx", initialfile="転記表.xlsx",
                                          initialdir=self.settings.last_output_dir or None,
-                                         filetypes=[("Excel", "*.xlsx")])
+                                         filetypes=[("Excel", "*.xlsx")], confirmoverwrite=False)
         if not f:
             return
-        base = None
-        if messagebox.askyesno("出力", "既存の転記表に追記しますか?\n(はい: 既存の転記表を選ぶ / いいえ: 新規に作る)"):
-            base = filedialog.askopenfilename(filetypes=[("Excel", "*.xlsx")])
-        self.pj.export(f, base or None)
+        f = unique_path(f)                  # 同じ名前があれば上書きせず、「転記表 (1).xlsx」のようにする
+        self.pj.export(f)
         messagebox.showinfo("出力", f"出力しました:\n{f}\n要確認の項目は「確認メモ」シートにあります(元ファイル・頁つき)。")
 
     def learn_xlsx(self):

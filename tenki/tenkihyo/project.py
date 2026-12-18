@@ -26,7 +26,7 @@ from .wareki import kan2int
 
 BUNDLE = "bundle.json"
 BUNDLE_APP = "chiban-bundle"
-BUNDLE_VER = 2                                        # 2: common.sheets[] に address(所在)・parcel(地番)を持つ。1のファイルも読める
+BUNDLE_VER = 3                                        # 3: 1行目が所在・地番、データは4行目から(2までは「登記地番」の行があり5行目から)。1・2のファイルも読める
 OWN_KEYS = ("app", "ver", "meta", "common", "tenki")      # 転記表アプリが書く部分。ほか(hensen など)は持ち越す
 
 Progress = Callable[[str, int, int, str], None]      # (フェーズ, 現在, 全体, メッセージ)
@@ -164,7 +164,7 @@ class Project:
             wb = openpyxl.load_workbook(xp, data_only=True)
             sheets = []
             for ws in wb.worksheets:
-                if ws.title == "様式":
+                if ws.title in ("様式", "用語処理") or ws["A1"].value != "所在":
                     continue
                 rows = []
                 for row in ws.iter_rows(values_only=True):
@@ -174,7 +174,7 @@ class Project:
                     rows.append(row)
                 while rows and not rows[-1]:
                     rows.pop()
-                ad, pn = ws["B2"].value, ws["D2"].value
+                ad, pn = ws["B1"].value, ws["D1"].value
                 sheets.append({"name": ws.title, "address": str(ad or ""), "parcel": str(pn or ws.title), "rows": rows})
             wb.close()
         return sheets
@@ -720,9 +720,9 @@ class Project:
         self.save()
         return r
 
-    def export(self, out_path: str, base_xlsx: str = None) -> str:
+    def export(self, out_path: str) -> str:
         for pc in self.parcels.values():
             for r in pc.rows:
                 r.meta["srcfile"] = self.src_of(r)
-        return export(self.parcels, out_path, self.settings, base_xlsx, self.notes,
+        return export(self.parcels, out_path, self.settings, self.notes,
                       {num: self.address_of(num) for num in self.parcels})
