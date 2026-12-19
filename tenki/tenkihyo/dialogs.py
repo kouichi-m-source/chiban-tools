@@ -251,12 +251,16 @@ class DictionaryWindow(tk.Toplevel):
             except Exception:
                 continue
             self._thumbs.append(ph)
-            self.imgs.insert("", "end", iid=g["name"], image=ph, values=(g["right"], g["source"]))
+            self.imgs.insert("", "end", iid=g["name"], image=ph,
+                             values=(g["right"], "初期登録 " + g["source"] if g["builtin"] else g["source"]))
 
     def _current(self):
         """(種類, キー)。初期登録は直せないので None。"""
         if self.nb.index("current") == 1:
             s = self.imgs.selection()
+            if s and self.dic.is_builtin_glyph(s[0]):
+                messagebox.showinfo("辞書", "初期登録の項目は、修正も削除もできません。", parent=self)
+                return None
             return ("img", s[0]) if s else None
         s = self.words.selection()
         if not s:

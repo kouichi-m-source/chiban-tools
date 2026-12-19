@@ -6,7 +6,8 @@ data/dict/words.csv: kind,wrong,right,count,source
 wrong が空の行は「正しい語の一覧」(あいまい照合の候補)。date・merge・split・kanchi は誤→正の組だけ覚える。
 
 画像→文字: data/dict/glyphs.csv(image,right,source)と data/dict/images/*.png。
-OCRが文字にできなかった箇所を切り抜いて登録し、似た部分があれば候補として出す(自動では置き換えない)。"""
+OCRが文字にできなかった箇所を切り抜いて登録し、似た部分があれば候補として出す(自動では置き換えない)。
+初期登録の画像(変体仮名など)は assets/dict_builtin/ にあり、利用者の辞書とは別に読む(修正・削除・書き出しの対象外)。"""
 import csv
 import difflib
 import hashlib
@@ -18,13 +19,14 @@ from typing import Dict, List, Tuple
 
 from PIL import Image
 
-from .config import DATA_DIR
+from .config import APP_DIR, DATA_DIR
 
 CHIMOKU = ["田", "畑", "宅地", "塩田", "鉱泉地", "池沼", "山林", "牧場", "原野", "墓地", "境内地", "運河用地", "水道用地",
            "用悪水路", "ため池", "堤", "井溝", "保安林", "公衆用道路", "公園", "雑種地", "学校用地", "鉄道用地"]
 TERMS = ["分筆", "合筆", "地目変更", "換地処分", "所有権移転", "所有権保存", "表示変更", "錯誤", "移記", "株式会社"]
 
 
+BUILTIN_GLYPH_DIR = APP_DIR / "assets" / "dict_builtin"
 IMG_NAME = re.compile(r"[0-9a-f]{16}\.png")
 MAX_ENTRY = 2 * 1024 * 1024          # 取り込むzip内の画像1枚の上限
 MAX_TABLE = 20 * 1024 * 1024         # 同じく一覧(CSV)の上限
@@ -86,8 +88,10 @@ class Dictionary:
         self.glyph_csv = self.path.parent / "glyphs.csv"
         self.img_dir = self.path.parent / "images"
         self.glyphs: Dict[str, Dict[str, str]] = {}         # 画像ファイル名 -> {"right":, "source":}
+        self.builtin_glyphs: Dict[str, Dict[str, str]] = {}  # 初期登録(読み取り専用)
         self.load()
         self.load_glyphs()
+        self.load_builtin_glyphs()
 
     # ---- 画像→文字
     def load_glyphs(self):
@@ -98,6 +102,22 @@ class Dictionary:
                     name = r.get("image") or ""
                     if IMG_NAME.fullmatch(name) and r.get("right") and (self.img_dir / name).exists():
                         self.glyphs[name] = {"right": r["right"], "source": r.get("source") or ""}
+
+    def load_builtin_glyphs(self, folder: Path = None):
+        folder = Path(folder) if folder else BUILTIN_GLYPH_DIR
+        self.builtin_dir = folder
+        self.builtin_glyphs = {}
+        table = folder / "glyphs.csv"
+        if not table.exists():
+            return
+        with open(table, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                name = r.get("image") or ""
+                if IMG_NAME.fullmatch(name) and r.get("right") and (folder / "images" / name).exists():
+                    self.builtin_glyphs[name] = {"right": r["right"], "source": r.get("source") or ""}
+
+    def is_builtin_glyph(self, name: str) -> bool:
+        return name in self.builtin_glyphs and name not in self.glyphs
 
     def _glyph_text(self) -> str:
         buf = io.StringIO(newline="")
@@ -137,7 +157,11 @@ class Dictionary:
                 pass
 
     def glyph_list(self) -> List[dict]:
-        return [dict(g, name=n, path=str(self.img_dir / n)) for n, g in self.glyphs.items()]
+        """利用者の登録 + 初期登録(builtin=True)。同じ画像を利用者が登録していれば、利用者のほうだけ。"""
+        out = [dict(g, name=n, path=str(self.img_dir / n), builtin=False) for n, g in self.glyphs.items()]
+        out += [dict(g, name=n, path=str(self.builtin_dir / "images" / n), builtin=True)
+                for n, g in self.builtin_glyphs.items() if n not in self.glyphs]
+        return out
 
     # ---- 一覧の修正・削除
     @staticmethod
