@@ -9,6 +9,12 @@
 | NDLOCR-Lite | 国立国会図書館 | CC BY 4.0 |
 | NDL古典籍OCR-Lite | 国立国会図書館 | CC BY 4.0 |
 
+## 転記表作成アプリの初期辞書(`tenki/assets/dict_builtin/`)
+
+| 名前 | 提供 | 条件 |
+|---|---|---|
+| Koin変体仮名外字明朝(フリー版)2 の文字一覧PDFから切り出した、変体仮名134字の画像 | Koin 氏(著作権は作者) | 配布物の readme によると、私用・商用を問わず印刷物やホームページでの使用は自由、再配布も自由。ファイルの修正・改造は不可(配布物そのもの=フォント・PDFは、このリポジトリに含めない)。作者に責任を負わせない |
+
 ## 転記表作成アプリが使うPythonライブラリ(`tenki/requirements.txt`)
 
 pillow / pypdfium2 / openpyxl / numpy / opencv-python-headless / onnxruntime / lxml / networkx / pyyaml / tqdm / protobuf / dill / ordered-set / pyparsing / reportlab / pypdf / matplotlib / yaspin / markdown-it-py(版は `tenki/requirements.txt` のとおり)
