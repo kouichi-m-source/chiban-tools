@@ -26,6 +26,9 @@ def review_fields(row) -> dict:
     return row_fields(row)
 
 
+PREVIEW_FG = "#8A929C"          # 仮表示(まだ転記表の行になっていない分け方)の文字色
+
+
 class RegionView(ImageCanvas):
     """ページ画像と切り分けの枠。枠の追加(「範囲を追加」を入れてからドラッグ)・選択・右クリックのメニュー。
     メイン画面と別ウインドウで同じ部品を使い、枠の一覧(regions)と選択(sel)は OcrReview のものを共有する。"""
@@ -231,7 +234,7 @@ class OcrReview(ttk.Frame):
         sx = ttk.Scrollbar(box, orient="horizontal", command=self.tv.xview)
         sv = ttk.Scrollbar(box, orient="vertical", command=self.tv.yview)
         self.tv.configure(xscrollcommand=sx.set, yscrollcommand=sv.set)
-        GridLines(self.tv, yscroll=sv, xscroll=sx)                  # セルを分ける薄い線
+        GridLines(self.tv, yscroll=sv, xscroll=sx, bold_span=("f0", "f3"))                  # セルを分ける薄い線
         sv.pack(side="right", fill="y")
         sx.pack(side="bottom", fill="x")
         self.tv.pack(fill="both", expand=True)
@@ -324,6 +327,7 @@ class OcrReview(ttk.Frame):
             prev = review.region_previews(pg, self.regions)
         except Exception:
             prev = [({}, "")] * len(self.regions)
+        self.tv.tag_configure("prev", foreground=PREVIEW_FG)     # 転記表の行がまだない範囲は、仮の分け方を薄い文字で出す
         for i, r in enumerate(self.regions):
             t, cf = review.region_text(pg, r["box"])
             kind = r.get("kind") or ""
@@ -340,7 +344,10 @@ class OcrReview(ttk.Frame):
             else:
                 det = [n for n in fields if n not in SHARED_NAMES[:4]]
                 kl = f"{AUTO}({det[0]})" if det else AUTO
-            self.tv.insert("", "end", iid=str(i), values=(
+            tags = ("prev",) if (not link and any(fv)) else ()
+            if tags:
+                how = "仮の分け方(薄い文字。「切り分けを反映」で行になる)" if how.startswith("行になる") else how
+            self.tv.insert("", "end", iid=str(i), tags=tags, values=(
                 i + 1, kl, f"{int(cf * 100)}%" if t else "-", t or "(読み取れた文字なし)", *fv, how))
         if self.sel is not None and self.tv.exists(str(self.sel)):
             self.tv.selection_set(str(self.sel))

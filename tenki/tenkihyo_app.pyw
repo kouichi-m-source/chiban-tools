@@ -625,7 +625,7 @@ class App(tk.Tk):
         sy = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         sx = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)
         self.tree.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
-        GridLines(self.tree, yscroll=sy, xscroll=sx)                # セルを分ける薄い線
+        GridLines(self.tree, yscroll=sy, xscroll=sx, bold_span=("変更年月日", "受付日"))                # セルを分ける薄い線
         sy.pack(side="right", fill="y")
         sx.pack(side="bottom", fill="x")
         self.tree.pack(fill="both", expand=True)

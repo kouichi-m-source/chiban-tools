@@ -7,13 +7,14 @@ from pathlib import Path
 from typing import Dict, Optional
 
 import openpyxl
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill
 
 from .config import APP_DIR, Settings
 from .model import COL_KEYS, Parcel, date_memo
 
 TEMPLATE = APP_DIR / "templates" / "転記表_様式.xlsx"
 FILL = {"低": "F8CBAD", "中": "FFF2CC"}
+STRIPE = "EFEFEF"                                   # 情報の入った行の、1行おきの薄いグレー
 BAD = '[]:*?/\\'
 
 
@@ -73,6 +74,9 @@ def export(parcels: Dict[str, Parcel], out_path: str, settings: Settings, notes=
             if rr > last:                       # 雛形の罫線範囲を超えたら、最終行の書式をコピー
                 for c in range(1, 8):
                     ws.cell(rr, c)._style = copy(ws.cell(last, c)._style)
+            if i % 2 == 0:                      # 情報の入った行は、1行おきに薄いグレー
+                for ci in range(1, 8):
+                    ws.cell(rr, ci).fill = PatternFill("solid", fgColor=STRIPE)
             ws.cell(rr, 1, r.date)
             for ci, key in enumerate(COL_KEYS[1:], start=2):
                 v = getattr(r, key)
@@ -83,6 +87,11 @@ def export(parcels: Dict[str, Parcel], out_path: str, settings: Settings, notes=
                     if ws.cell(rr, ci).value:
                         ws.cell(rr, ci).fill = PatternFill("solid", fgColor=FILL[r.conf])
             _fit_height(ws, rr)
+        for rr in range(r0 + len(data_rows), max(last, r0 + len(data_rows)) + 1):
+            for ci in range(1, 8):              # 情報の入っていない行は、罫線も塗りも付けない
+                c = ws.cell(rr, ci)
+                c.border = Border()
+                c.fill = PatternFill(fill_type=None)
         for r in p.rows:
             dm = date_memo(r)                       # 日付が2種類以上あるときは、採用した日付とほかの日付を備考に残す
             if r.meta.get("skip") or r.flags or r.conf != "高" or r.note or dm:

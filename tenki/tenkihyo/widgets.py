@@ -420,6 +420,7 @@ class SlideTabs(tk.Canvas):
 
 
 GRID_COLOR = "#D5D9DE"          # 表のセルを分ける薄い線
+BOLD_GRID_COLOR = "#9AA3AE"     # 強調したい列のまとまりの両脇の線
 
 
 class GridLines:
@@ -427,8 +428,9 @@ class GridLines:
     Treeview 自体はセルの罫線を持たないため、1pxの線(Frame)を置いて作る。スクロール・列幅の変更・行の増減に追従する。
     使い方: GridLines(tree, yscroll=縦のスクロールバー, xscroll=横のスクロールバー)(スクロールバーは省略可)。"""
 
-    def __init__(self, tree, yscroll=None, xscroll=None, color=GRID_COLOR):
+    def __init__(self, tree, yscroll=None, xscroll=None, color=GRID_COLOR, bold_span=None, bold_color=BOLD_GRID_COLOR):
         self.tv, self.color = tree, color
+        self.bold_span, self.bold_color = bold_span, bold_color      # (最初の列, 最後の列): その両脇の縦線だけ2pxで濃くする
         self._v, self._h, self._job = [], [], None
         # スクロールの通知をこちらでも受けて、線を引き直す
         if yscroll is not None:
@@ -491,11 +493,17 @@ class GridLines:
                 x0 = tv.xview()[0] * total
                 x = -x0
                 bottom = min(H, rows[-1][1] + rows[-1][3])
-                for w in widths:
+                bold = set()
+                if self.bold_span and self.bold_span[0] in cols and self.bold_span[1] in cols:
+                    a, b = cols.index(self.bold_span[0]), cols.index(self.bold_span[1])
+                    bold = {a - 1, b}                       # 最初の列の左(=1つ前の列の右)と、最後の列の右
+                for i, w in enumerate(widths):
                     x += w
                     if 0 < x < W - 1:
+                        isb = i in bold
                         f = self._use(self._v, ncol, tv, self.color)
-                        f.place(x=int(x) - 1, y=top, width=1, height=max(0, bottom - top))
+                        f.configure(bg=self.bold_color if isb else self.color)
+                        f.place(x=int(x) - (2 if isb else 1), y=top, width=2 if isb else 1, height=max(0, bottom - top))
                         f.lift()
                         ncol += 1
             for f in self._v[ncol:]:
