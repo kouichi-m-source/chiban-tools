@@ -428,7 +428,8 @@ class Project:
                         break
             for p in self.pages:                        # OCR確認で「所在」と指定した範囲
                 if not p.excluded and p.cells and (p.parcel or UNKNOWN) == num:
-                    cand.extend(review.attr_texts(p, "所在"))
+                    for t in review.attr_texts(p, "所在"):          # 見出しの範囲は地番や「全部事項証明書」を含むので、所在だけにする
+                        cand.append(self._address_from_text(t) or t)
             if pc.address:                              # 表題部の所在欄
                 cand.append(pc.address)
             parts = [a for a in self.join_addresses(cand).split("/") if a]

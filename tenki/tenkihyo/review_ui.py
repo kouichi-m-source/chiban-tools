@@ -224,17 +224,17 @@ class OcrReview(ttk.Frame):
         self.dtype.pack(side="right", padx=(4, 6), pady=(2, 2))
         self.dtype.bind("<<ComboboxSelected>>", lambda e: self.set_doc_type())
         ttk.Label(hd, text="この用紙の種類").pack(side="right")
-        self.cols = ["no", "kind", "conf", "text"] + [f"f{i}" for i in range(len(SHARED_NAMES))] + ["how"]
+        self.cols = ["no", "kind", "conf"] + [f"f{i}" for i in range(len(SHARED_NAMES))] + ["how", "text"]
         self.tv = ttk.Treeview(box, columns=self.cols, show="headings", height=5, selectmode="browse")
-        heads = [("番号", 44), ("原因(押して選ぶ)", 130), ("確度", 52), ("読み取り文字(ダブルクリックで直す)", 330)]
-        heads += list(SHARED_COLS) + [("扱い", 230)]
+        heads = [("番号", 44), ("原因(押して選ぶ)", 130), ("確度", 52)] + list(SHARED_COLS)
+        heads += [("扱い", 230), ("読み取り文字(ダブルクリックで直す)", 420)]       # 長い文字は一番右
         for c, (t, w) in zip(self.cols, heads):
             self.tv.heading(c, text=t, anchor="w")
-            self.tv.column(c, width=w, stretch=False, anchor="w")
+            self.tv.column(c, width=w, stretch=(c == "text"), anchor="w")
         sx = ttk.Scrollbar(box, orient="horizontal", command=self.tv.xview)
         sv = ttk.Scrollbar(box, orient="vertical", command=self.tv.yview)
         self.tv.configure(xscrollcommand=sx.set, yscrollcommand=sv.set)
-        GridLines(self.tv, yscroll=sv, xscroll=sx, bold_span=("f0", "f3"))                  # セルを分ける薄い線
+        GridLines(self.tv, yscroll=sv, xscroll=sx, bold_span=("f0", "f3"), accent_col="f0", head_bg=True)                  # セルを分ける薄い線
         sv.pack(side="right", fill="y")
         sx.pack(side="bottom", fill="x")
         self.tv.pack(fill="both", expand=True)
@@ -327,6 +327,7 @@ class OcrReview(ttk.Frame):
             prev = review.region_previews(pg, self.regions)
         except Exception:
             prev = [({}, "")] * len(self.regions)
+        self.tv.tag_configure("warn", foreground="#B45309")      # 要確認(所在・地番が複数)
         self.tv.tag_configure("prev", foreground=PREVIEW_FG)     # 転記表の行がまだない範囲は、仮の分け方を薄い文字で出す
         for i, r in enumerate(self.regions):
             t, cf = review.region_text(pg, r["box"])
@@ -343,12 +344,12 @@ class OcrReview(ttk.Frame):
                 kl = kind
             else:
                 det = [n for n in fields if n not in SHARED_NAMES[:4]]
-                kl = f"{AUTO}({det[0]})" if det else AUTO
-            tags = ("prev",) if (not link and any(fv)) else ()
+                kl = f"{AUTO}({'+'.join(det)})" if det else AUTO
+            tags = ("warn",) if how.startswith("要確認") else (("prev",) if (not link and any(fv)) else ())
             if tags:
                 how = "仮の分け方(薄い文字。「切り分けを反映」で行になる)" if how.startswith("行になる") else how
             self.tv.insert("", "end", iid=str(i), tags=tags, values=(
-                i + 1, kl, f"{int(cf * 100)}%" if t else "-", t or "(読み取れた文字なし)", *fv, how))
+                i + 1, kl, f"{int(cf * 100)}%" if t else "-", *fv, how, t or "(読み取れた文字なし)"))
         if self.sel is not None and self.tv.exists(str(self.sel)):
             self.tv.selection_set(str(self.sel))
         self.app.update_apply_button()
@@ -387,12 +388,12 @@ class OcrReview(ttk.Frame):
         if not c or c[0] >= len(self.regions):
             return
         self._end_edit()
-        if c[1] == 3:                                             # 読み取り文字: ダブルクリックで直す
+        if c[1] == 4 + self.NF:                                   # 読み取り文字(一番右): ダブルクリックで直す
             self.after_idle(lambda: self._edit_text(c[0]))
-        elif 4 <= c[1] < 4 + self.NF:                             # 転記表の欄: ダブルクリックで直す
+        elif 3 <= c[1] < 3 + self.NF:                             # 転記表の欄: ダブルクリックで直す
             if (self.regions[c[0]].get("kind") or "") in ("所在", "地番", "対象外"):
                 return
-            self.after_idle(lambda: self._edit_field(c[0], c[1] - 4))
+            self.after_idle(lambda: self._edit_field(c[0], c[1] - 3))
 
     def _pick_kind(self, i, x, y):
         """原因を選ぶ一覧(押した場所に出る)。"""
@@ -401,14 +402,27 @@ class OcrReview(ttk.Frame):
         m = tk.Menu(self, tearoff=0)
         cur = self.regions[i].get("kind") or ""
 
-        def chosen(v):
-            self.regions[i]["kind"] = "" if v == AUTO else v
+        EXCL = ("所在", "地番", "対象外")                       # 行にしない指定: 原因とは同時に選べない
+        cur_set = [k for k in cur.split("+") if k]
+
+        def commit(kind):
+            self.regions[i]["kind"] = kind
             self.regions[i].pop("vals", None)                    # 原因を変えたら、欄で直した値は捨てる
             self.sel = i
             self._commit()
-        for v in [AUTO] + CELL_KINDS:
-            m.add_command(label=("● " if (v == AUTO and not cur) or v == cur else "    ") + v,
-                          command=lambda v=v: chosen(v))
+
+        def toggle(v):                                           # 原因は複数を同時に選べる(1行に複数の欄が入る)
+            now = [k for k in cur_set if k not in EXCL]
+            now = [k for k in now if k != v] if v in now else now + [v]
+            commit("+".join(k for k in CELL_KINDS if k in now))
+        m.add_command(label=("● " if not cur else "    ") + AUTO, command=lambda: commit(""))
+        for v in EXCL:
+            m.add_command(label=("● " if cur == v else "    ") + v, command=lambda v=v: commit(v))
+        m.add_separator()
+        for v in CELL_KINDS:
+            if v not in EXCL:
+                m.add_command(label=("☑ " if v in cur_set else "☐ ") + v + "(押すたびに付け外し)",
+                              command=lambda v=v: toggle(v))
         try:
             m.tk_popup(x, y)
         finally:
@@ -445,7 +459,7 @@ class OcrReview(ttk.Frame):
                 self.pj.review_set_text(self.pid, self.regions[i]["box"], v)
                 self.app.status.set("読み取り結果を直しました(「切り分けを反映」で行を作り直します。直した文字の確度は高です)")
                 self.fill_table()
-        self._entry_over(i, "#4", old, done)
+        self._entry_over(i, f"#{5 + self.NF}", old, done)
 
     def _edit_field(self, i, k):
         name = SHARED_NAMES[k]
@@ -470,7 +484,7 @@ class OcrReview(ttk.Frame):
                 self.sel = i
                 self._commit()
                 self.app.status.set(f"「{name}」の欄を直しました(「切り分けを反映」で行になります)")
-        self._entry_over(i, f"#{5 + k}", old, done)
+        self._entry_over(i, f"#{4 + k}", old, done)
 
     # ------------------------------------------------------------ 用紙の種類
     def set_doc_type(self):

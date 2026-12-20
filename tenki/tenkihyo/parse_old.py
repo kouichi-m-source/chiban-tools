@@ -18,7 +18,7 @@ CO_RE = re.compile(r"(会社|組合|銀行|公社|公団|協会|市|県|府|省|
 
 def want(fk: str, kind: str, auto_cond) -> bool:
     """利用者が原因を指定した範囲(fk)ならその指定どおり、指定がなければ中身からの自動判定。"""
-    return (fk == kind) if fk else bool(auto_cond)
+    return (kind in fk.split("+")) if fk else bool(auto_cond)        # 指定は「分筆+地目変更」のように複数も可
 
 
 def _merge_lines(page: Page) -> List[Line]:
@@ -353,32 +353,39 @@ def unit_row(pg: Page, bl, box, sct, order_no, reg, fk, is_dai):
         return None                        # 乙・丙・丁・戊区(所有権以外)は転記しない
     if "法務省令" in t and "移記" in t:        # 様式変更に伴う移記の記載は転記しない
         return None
+    r = Row(conf="低")                      # 当てはまる原因は全部拾う(1つの記載で複数の原因が同時にあるため、1行に複数の欄を入れる)
+    hit = False
     if want(fk, "分筆", "分筆" in t):
+        hit = True
         head = t.split("分筆")[0]
         ps = [p for p, _ in find_parcels(head)]
-        r = Row(conf="低")
         if "から分筆" in t and ps:
             r.meta["split_from"] = ps[0]
         elif ps:
             r.meta["split_targets"] = ps
         else:
             r.flags.append("分筆の地番を読み取れない")
-    elif want(fk, "合筆", "合筆" in t):
+    if want(fk, "合筆", "合筆" in t):
+        hit = True
         ps = [p for p, _ in find_parcels(t.split("合筆")[0])]
-        r = Row(merge=(SEP.join(ps) + "を") if ps else "", conf="低", meta={"merge_in": ps})
+        r.merge = (SEP.join(ps) + "を") if ps else ""
+        r.meta["merge_in"] = ps
         if not ps:
             r.flags.append("合筆の地番を読み取れない")
-    elif want(fk, "換地処分", "換地" in t):
-        r = Row(kanchi=t[:40], conf="低")
-    elif want(fk, "地目変更", "地目" in t and re.search(CH_RE, t)):
+    if want(fk, "換地処分", "換地" in t):
+        hit = True
+        r.kanchi = t[:40]
+    if want(fk, "地目変更", "地目" in t and re.search(CH_RE, t)):
+        hit = True
         m = re.findall(CH_RE, t.split("地目")[-1]) or re.findall(CH_RE, t)
-        r = Row(chimoku=m[-1] if m else "", conf="低")
+        r.chimoku = m[-1] if m else ""
         if not m:
             r.flags.append("地目を読み取れない")
-    elif want(fk, "所有権移転",
-              (re.search(r"所有権(移転|保存)|所有者|買収|売買|相続", t)
-               or (sct == SEC_KOU and any(STRICT_CO.search(norm(l.text)) for l in bl)))
-              and (not is_dai or sct == SEC_KOU or reg == "所有権")):
+    if want(fk, "所有権移転",
+            (re.search(r"所有権(移転|保存)|所有者|買収|売買|相続", t)
+             or (sct == SEC_KOU and any(STRICT_CO.search(norm(l.text)) for l in bl)))
+            and (not is_dai or sct == SEC_KOU or reg == "所有権")):
+        hit = True
         prefer = "uketsuke"
         nm = ""
         for rx in (STRICT_CO, CO_RE):          # まず会社名・団体名らしい行、なければ広く
@@ -388,15 +395,19 @@ def unit_row(pg: Page, bl, box, sct, order_no, reg, fk, is_dai):
                     break
             if nm:
                 break
-        r = Row(owner=nm, conf="低")
+        r.owner = nm
         if not nm:
             r.flags.append("所有者名を読み取れない(手書きの可能性)")
-    elif fk == "表示変更":
-        r = Row(hyoji=t[:40], conf="低")
-    elif not fk and is_dai and (sct == SEC_KOU or reg in ("所有権", "")) and any(STRICT_CO.search(norm(l.text)) for l in bl):
+    if fk and "表示変更" in fk.split("+"):
+        hit = True
+        r.hyoji = t[:40]
+    if not hit and not fk and is_dai and (sct == SEC_KOU or reg in ("所有権", "")) and any(STRICT_CO.search(norm(l.text)) for l in bl):
+        hit = True
         prefer = "uketsuke"
-        nm = next(clean_name(norm(l.text))[:30] for l in bl if STRICT_CO.search(norm(l.text)))
-        r = Row(owner=nm, conf="低", note="台帳の所有者欄の候補")
+        r.owner = next(clean_name(norm(l.text))[:30] for l in bl if STRICT_CO.search(norm(l.text)))
+        r.note = "台帳の所有者欄の候補"
+    if not hit:
+        r = None
     if r is None:
         return None
     (r.date_toki, r.date_gen, r.date_uke), others = _pick_dates(bl, prefer)

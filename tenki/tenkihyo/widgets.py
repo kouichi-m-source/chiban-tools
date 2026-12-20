@@ -420,6 +420,8 @@ class SlideTabs(tk.Canvas):
 
 
 GRID_COLOR = "#D5D9DE"          # 表のセルを分ける薄い線
+HEAD_BG, HEAD_FG, HEAD_EDGE = "#E3E6EA", "#222222", "#B4BAC2"      # 見出し行(薄いグレー+罫線)
+ACCENT_BG, ACCENT_FG, ACCENT_EDGE = "#2F5D8C", "#FFFFFF", "#1F3F63"     # 変更年月日の見出しだけ濃い青
 BOLD_GRID_COLOR = "#9AA3AE"     # 強調したい列のまとまりの両脇の線
 
 
@@ -428,7 +430,8 @@ class GridLines:
     Treeview 自体はセルの罫線を持たないため、1pxの線(Frame)を置いて作る。スクロール・列幅の変更・行の増減に追従する。
     使い方: GridLines(tree, yscroll=縦のスクロールバー, xscroll=横のスクロールバー)(スクロールバーは省略可)。"""
 
-    def __init__(self, tree, yscroll=None, xscroll=None, color=GRID_COLOR, bold_span=None, bold_color=BOLD_GRID_COLOR):
+    def __init__(self, tree, yscroll=None, xscroll=None, color=GRID_COLOR, bold_span=None, bold_color=BOLD_GRID_COLOR, accent_col=None, head_bg=False):
+        self.accent_col, self.head_bg, self._heads, self._hh = accent_col, head_bg, [], 24      # 見出しだけ濃い色にする列(ttkは列ごとの見出し色がないので、上に重ねる)
         self.tv, self.color = tree, color
         self.bold_span, self.bold_color = bold_span, bold_color      # (最初の列, 最後の列): その両脇の縦線だけ2pxで濃くする
         self._v, self._h, self._job = [], [], None
@@ -451,6 +454,40 @@ class GridLines:
             f = tk.Frame(parent, bg=color, width=1, height=1, borderwidth=0, highlightthickness=0)
             pool.append(f)
         return pool[i]
+
+    def _draw_accent(self, top):
+        """見出し行を、列ごとの Label で上に重ねて描く(ttkの見出しは色を変えられないため)。
+        見出し全体は薄いグレー+罫線、accent_col の列だけ濃い青。"""
+        if not (self.accent_col or self.head_bg):
+            return
+        tv = self.tv
+        if top:
+            self._hh = top
+        dc = tv["displaycolumns"]
+        dc = [dc] if isinstance(dc, str) else list(dc)
+        cols = list(tv["columns"]) if "#all" in dc else dc
+        widths = [int(tv.column(c, "width")) for c in cols]
+        x = -tv.xview()[0] * (sum(widths) or 1)
+        W = tv.winfo_width()
+        for i, (c, w) in enumerate(zip(cols, widths)):
+            acc = c == self.accent_col
+            if not (acc or self.head_bg):
+                x += w
+                continue
+            while len(self._heads) <= i:
+                self._heads.append(tk.Label(tv, anchor="w", bd=0, padx=4, highlightthickness=1))
+            lb = self._heads[i]
+            lb.configure(text=tv.heading(c, "text"),
+                         bg=ACCENT_BG if acc else HEAD_BG, fg=ACCENT_FG if acc else HEAD_FG,
+                         highlightbackground=ACCENT_EDGE if acc else HEAD_EDGE)
+            if x + w > 0 and x < W:
+                lb.place(x=int(x), y=0, width=w, height=self._hh - 1)
+                lb.lift()
+            else:
+                lb.place_forget()
+            x += w
+        for lb in self._heads[len(cols):]:
+            lb.place_forget()
 
     def update(self):
         self._job = None
@@ -518,5 +555,6 @@ class GridLines:
                     nrow += 1
             for f in self._h[nrow:]:
                 f.place_forget()
+            self._draw_accent(rows[0][1] if rows else None)
         except tk.TclError:
             pass
