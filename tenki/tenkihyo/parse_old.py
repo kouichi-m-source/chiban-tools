@@ -193,6 +193,36 @@ def _score_section(lines: List[Line], x0: int, x1: int, y0: int, y1: int) -> str
     return ""
 
 
+def _equalize_columns(out: list) -> None:
+    """縦長の列で作る様式(旧登記簿の表題部など)で、上の枠が空欄のため下の部分だけが見つかった列を、
+    同じ半分(見開きの左右)の中の全高の列と同じ高さにそろえる(横の位置と幅はそのまま)。
+    out の各要素 [box, 区分, 番号, 領域, 黒の割合, 半分]。全高の列が3つ未満(行で作る様式)なら何もしない。"""
+    by_half = {}
+    for o in out:
+        by_half.setdefault(o[5], []).append(o)
+    for cells in by_half.values():
+        top = min(o[0][1] for o in cells)
+        bot = max(o[0][3] for o in cells)
+        span = max(1, bot - top)
+        full = [o for o in cells if (o[0][3] - o[0][1]) >= 0.9 * span]
+        if len(full) < 3:
+            continue
+        fw = sorted(o[0][2] - o[0][0] for o in full)[len(full) // 2]        # 全高の列の幅(中央値)
+        for o in cells:
+            x0, y0, x1, y1 = o[0]
+            if (y1 - y0) >= 0.9 * span or not (0.6 * fw <= x1 - x0 <= 1.6 * fw):
+                continue
+            if any(q is not o and min(q[0][2], x1) - max(q[0][0], x0) > 0.5 * (x1 - x0) for q in cells):
+                continue                                         # 同じ列に別の枠が重なっている(段に分かれた列)
+            cx = (x0 + x1) / 2
+            ref = [q for q in full if 0.6 * fw <= q[0][2] - q[0][0] <= 1.6 * fw]
+            right = [q for q in ref if (q[0][0] + q[0][2]) / 2 > cx]
+            q = (min(right, key=lambda q: (q[0][0] + q[0][2]) / 2 - cx) if right
+                 else min(ref, key=lambda q: cx - (q[0][0] + q[0][2]) / 2) if ref else None)
+            if q is not None:
+                o[0] = (x0, q[0][1], x1, q[0][3])
+
+
 def page_cells(pg: Page, lines: List[Line]):
     """旧登記簿・台帳のマス一覧 [(box, 区分, 読む順の番号, 領域, 黒の割合)]。見つからなければ空(従来の帯に戻る)。
     区分: 表題部/甲区/他(乙・丙・丁・戊など)/""(不明)。領域: 台帳の「地目地積」「所有権」。
@@ -246,6 +276,8 @@ def page_cells(pg: Page, lines: List[Line]):
             parts = [((x0, y0, x1, ym), "地目地積"), ((x0, ym, x1, y1), "所有権")]
         for box, reg in parts:
             out.append([box, sct, 0, reg, c.ink, c.half])
+    if not dai:
+        _equalize_columns(out)
     if dai and out:
         # 台帳の右端の列は所在・欄の名前(「名称」「年月日・事故・所有」など)の欄: 読み取りの対象にしない
         for reg in ("地目地積", "所有権"):
@@ -275,11 +307,14 @@ def page_units(pg: Page, lines: List[Line]):
             cells = page_cells(pg, lines)
         except Exception:
             cells = []
+        blank = []
         for box, sct, n, reg, ink in cells:
             bl = [l for l in lines if box[0] <= (l.x0 + l.x1) / 2 < box[2] and box[1] <= (l.y0 + l.y1) / 2 < box[3]]
             if bl:
                 seq[sct] = seq.get(sct, 0) + 1               # 文字のあるマスだけ数える(読む順)
                 units.append((bl, tuple(box), sct, seq[sct], reg, "", {}))
+            elif sct not in (SEC_OTSU, SEC_OTHER):
+                blank.append(([], tuple(box), sct, 0, reg, "対象外", {}))     # 文字のない枠も範囲に出す(対象外)
         if len(units) < 3:                      # マスが見つからない・少なすぎる: 従来どおり横罫線の帯で区切る
             units = []
             for (y0, y1) in _bands(pg, lines):
@@ -288,6 +323,8 @@ def page_units(pg: Page, lines: List[Line]):
                     box = (min(l.x0 for l in bl) - 60, max(y0, min(l.y0 for l in bl) - 30),
                            max(l.x1 for l in bl) + 60, min(y1 if y1 < 10 ** 6 else 10 ** 9, max(l.y1 for l in bl) + 30))
                     units.append((bl, box, "", 0, "", "", {}))
+        else:
+            units += blank
     return units
 
 

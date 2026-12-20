@@ -85,7 +85,7 @@ def auto_regions(page: Page) -> List[dict]:
             units = page_units(page, lines)
         except Exception:
             units = []
-        regs = [{"box": [int(v) for v in u[1]], "kind": ""} for u in units]
+        regs = [{"box": [int(v) for v in u[1]], "kind": u[5]} for u in units]        # 文字のない枠は「対象外」
     try:
         return _header_regions(page, regs) + regs          # 見出し部分(所在・地番の候補)を先頭に出す
     except Exception:
@@ -116,7 +116,7 @@ def _region_previews_base(page: Page, regions: List[dict]):
         box = tuple(int(v) for v in rg["box"])
         fk = rg.get("kind") or ""
         if fk in ("所在", "地番", "対象外"):
-            out.append(({}, fk))
+            out.append(({}, "文字なし(対象外)" if fk == "対象外" and not lines_in(page, rg["box"]) else fk))
             continue
         u = units.get(box)
         if u:
