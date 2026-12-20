@@ -10,7 +10,7 @@ from PIL import Image
 from .classify import classify_page
 from .config import Settings
 from .ingest import rotate_page
-from .model import DOC_DAICHO, DOC_GENBO, DOC_OTHER, Line, Page
+from .model import is_attr_kind, is_nonrow_kind, kind_parts, DOC_DAICHO, DOC_GENBO, DOC_OTHER, Line, Page
 from .ocr import KOTEN, LITE, Engine, EngineMissing
 from .parse_current import parse_certificate
 from .parse_old import (SEC_OTHER, SEC_OTSU, _merge_lines, apply_vals, page_cells, page_units, row_fields,
@@ -42,7 +42,7 @@ def _head_kind(text: str) -> str:
     has_addr = bool(re.search(r"[都道府県市町村郡]|丁目|大字|\S区", t))
     has_no = bool(re.search(r"\d+\s*番|\d+\s*-\s*\d+|地番", t))
     if has_addr:
-        return "所在"
+        return "所在+地番" if _tail_parcel(text) else "所在"          # 所在と地番が同じ行にあるとき
     if has_no:
         return "地番"
     return "対象外"
@@ -99,7 +99,7 @@ def _region_previews_base(page: Page, regions: List[dict]):
         by_box = {tuple(int(v) for v in r.box): r for r in _cert_rows(page)}
         out = []
         for rg in regions:
-            if rg.get("kind") in ("所在", "地番", "対象外"):
+            if is_nonrow_kind(rg.get("kind")):
                 out.append(({}, rg["kind"]))
                 continue
             r = by_box.get(tuple(int(v) for v in rg["box"]))
@@ -115,7 +115,7 @@ def _region_previews_base(page: Page, regions: List[dict]):
     for i, rg in enumerate(regions, 1):
         box = tuple(int(v) for v in rg["box"])
         fk = rg.get("kind") or ""
-        if fk in ("所在", "地番", "対象外"):
+        if is_nonrow_kind(fk):
             out.append(({}, "文字なし(対象外)" if fk == "対象外" and not lines_in(page, rg["box"]) else fk))
             continue
         u = units.get(box)
@@ -168,18 +168,17 @@ def attr_candidates(page: Page, regions: Optional[List[dict]] = None):
     regs = regions if regions is not None else current_regions(page)
     addrs, parcels = [], []
     for i, rg in enumerate(regs):
-        k = rg.get("kind") or ""
-        if k not in ("所在", "地番"):
+        ks = kind_parts(rg.get("kind"))
+        if not is_attr_kind(rg.get("kind")):
             continue
         t, _ = region_text(page, rg["box"])
         if not t:
             continue
-        if k == "所在":
-            if _addr_key(t):
-                addrs.append((i, _addr_key(t)))
-            parcels += [(i, n) for n in _tail_parcel(t)]          # 所在と地番が同じ行にあるとき
-        else:
-            parcels += [(i, n) for n in _parcel_nums(t)]
+        if "所在" in ks and _addr_key(t):
+            addrs.append((i, _addr_key(t)))
+        if "地番" in ks:
+            ns = (_tail_parcel(t) if "所在" in ks else []) or _parcel_nums(t)     # 所在と同じ行なら、行末の地番
+            parcels += [(i, n) for n in ns]
     return addrs, parcels
 
 
@@ -255,7 +254,7 @@ def attr_texts(page: Page, kind: str) -> List[str]:
     """原因(属性)を kind(所在・地番)に指定した範囲の、読み取り結果の文字。"""
     out = []
     for c in page.cells or []:
-        if c.get("kind") == kind:
+        if kind in kind_parts(c.get("kind")):
             t, _ = region_text(page, c["box"])
             if t:
                 out.append(t)

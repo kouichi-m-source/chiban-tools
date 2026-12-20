@@ -12,7 +12,7 @@ from PIL import Image, ImageTk
 from . import review
 from .dockwin import DragDock, make_dockbar, point_over_bar, set_bar_hot
 from .imgview import ImageCanvas
-from .model import CELL_KINDS, DATE_NAMES, DOC_TYPES, SHARED_COLS, SHARED_NAMES
+from .model import ATTR_KINDS, CELL_KINDS, is_nonrow_kind, kind_parts, DATE_NAMES, DOC_TYPES, SHARED_COLS, SHARED_NAMES
 from .parse_old import ADOPTED, FIELD_COLS
 from .widgets import GridLines, RoundButton, RoundToggle
 
@@ -333,10 +333,10 @@ class OcrReview(ttk.Frame):
             t, cf = review.region_text(pg, r["box"])
             kind = r.get("kind") or ""
             fields, how = prev[i] if i < len(prev) else ({}, "")
-            link = None if kind in ("所在", "地番", "対象外") else self.pj.row_at(self.pid, r["box"])
+            link = None if is_nonrow_kind(kind) else self.pj.row_at(self.pid, r["box"])
             if link:                                       # 転記表の行がある範囲は、その行の値を出す(転記表編集の表と同じ値)
                 fields, how = review_fields(link[1]), "転記表の行と連動"
-            if kind in ("所在", "地番", "対象外"):
+            if is_nonrow_kind(kind):
                 fv = [""] * self.NF                      # 値は「読み取り文字」の1枠だけ
             else:
                 fv = [fields.get(n, "") for n in SHARED_NAMES]
@@ -391,7 +391,7 @@ class OcrReview(ttk.Frame):
         if c[1] == 4 + self.NF:                                   # 読み取り文字(一番右): ダブルクリックで直す
             self.after_idle(lambda: self._edit_text(c[0]))
         elif 3 <= c[1] < 3 + self.NF:                             # 転記表の欄: ダブルクリックで直す
-            if (self.regions[c[0]].get("kind") or "") in ("所在", "地番", "対象外"):
+            if is_nonrow_kind(self.regions[c[0]].get("kind") or ""):
                 return
             self.after_idle(lambda: self._edit_field(c[0], c[1] - 3))
 
@@ -402,8 +402,8 @@ class OcrReview(ttk.Frame):
         m = tk.Menu(self, tearoff=0)
         cur = self.regions[i].get("kind") or ""
 
-        EXCL = ("所在", "地番", "対象外")                       # 行にしない指定: 原因とは同時に選べない
-        cur_set = [k for k in cur.split("+") if k]
+        cur_set = kind_parts(cur)
+        ORDER = [k for k in CELL_KINDS if k != "対象外"]
 
         def commit(kind):
             self.regions[i]["kind"] = kind
@@ -411,17 +411,22 @@ class OcrReview(ttk.Frame):
             self.sel = i
             self._commit()
 
-        def toggle(v):                                           # 原因は複数を同時に選べる(1行に複数の欄が入る)
-            now = [k for k in cur_set if k not in EXCL]
+        def toggle(v):
+            """所在・地番のグループと、ほかの原因のグループは、同時には選べない(片方を選ぶと、もう片方は外れる)。"""
+            grp_attr = v in ATTR_KINDS
+            now = [k for k in cur_set if (k in ATTR_KINDS) == grp_attr and k != "対象外"]
             now = [k for k in now if k != v] if v in now else now + [v]
-            commit("+".join(k for k in CELL_KINDS if k in now))
+            commit("+".join(k for k in ORDER if k in now))
         m.add_command(label=("● " if not cur else "    ") + AUTO, command=lambda: commit(""))
-        for v in EXCL:
-            m.add_command(label=("● " if cur == v else "    ") + v, command=lambda v=v: commit(v))
+        m.add_command(label=("● " if cur == "対象外" else "    ") + "対象外", command=lambda: commit("対象外"))
         m.add_separator()
-        for v in CELL_KINDS:
-            if v not in EXCL:
-                m.add_command(label=("☑ " if v in cur_set else "☐ ") + v + "(押すたびに付け外し)",
+        for v in ATTR_KINDS:
+            m.add_command(label=("☑ " if v in cur_set else "☐ ") + v + "(両方も可。ページの所在・地番を取る)",
+                          command=lambda v=v: toggle(v))
+        m.add_separator()
+        for v in ORDER:
+            if v not in ATTR_KINDS:
+                m.add_command(label=("☑ " if v in cur_set else "☐ ") + v + "(複数を同時に選べる)",
                               command=lambda v=v: toggle(v))
         try:
             m.tk_popup(x, y)

@@ -22,6 +22,24 @@ DOC_DAICHO = "土地台帳"
 DOC_OTHER = "不明"
 DOC_TYPES = [DOC_GENBO, DOC_KYUU, DOC_DAICHO, DOC_OTHER]
 # 切り分けした範囲の「原因」(読み取った情報の属性: 転記表のどの欄か、または所在・地番)。空=中身から自動判定
+ATTR_KINDS = ("所在", "地番")                  # ページの属性を取る範囲(転記表の行にならない)。両方を付けて「所在+地番」も可
+
+
+def kind_parts(kind) -> list:
+    return [k for k in (kind or "").split("+") if k]
+
+
+def is_attr_kind(kind) -> bool:
+    """「所在」「地番」「所在+地番」のいずれか。"""
+    p = kind_parts(kind)
+    return bool(p) and all(k in ATTR_KINDS for k in p)
+
+
+def is_nonrow_kind(kind) -> bool:
+    """転記表の行にしない指定(対象外、または所在・地番)。"""
+    return kind == "対象外" or is_attr_kind(kind)
+
+
 CELL_KINDS = ["所在", "地番", "分筆", "合筆", "地目変更", "換地処分", "所有権移転", "表示変更", "対象外"]
 
 

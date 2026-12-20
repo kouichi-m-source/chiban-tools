@@ -7,7 +7,7 @@ from typing import List
 from .consistency import SEP
 from . import layout
 from .dictionary import CHIMOKU
-from .model import DATE_FIELDS, DOC_DAICHO, Line, Page, Parcel, Row, adopt_date
+from .model import DATE_FIELDS, DOC_DAICHO, Line, Page, Parcel, Row, adopt_date, is_nonrow_kind
 from .textutil import clean_name, find_parcels, to_new_chars
 from .wareki import find_dates, norm
 
@@ -384,7 +384,7 @@ def unit_row(pg: Page, bl, box, sct, order_no, reg, fk, is_dai):
     t = to_new_chars("".join(norm(l.text) for l in bl))
     r = None
     prefer = "genin"
-    if fk in ("対象外", "所在", "地番"):
+    if is_nonrow_kind(fk):
         return None                        # 転記しない範囲、またはページの所在・地番(行にはしない)
     if sct in (SEC_OTSU, SEC_OTHER):
         return None                        # 乙・丙・丁・戊区(所有権以外)は転記しない
@@ -486,7 +486,7 @@ def parse_old_pages(pages: List[Page], number: str) -> List[Row]:
         is_dai = pg.doc_type == DOC_DAICHO
         for bl, box, sct, order_no, reg, fk, vals in page_units(pg, lines):
             r = unit_row(pg, bl, box, sct, order_no, reg, fk, is_dai)
-            if vals and fk not in ("対象外", "所在", "地番"):
+            if vals and not is_nonrow_kind(fk):
                 r = apply_vals(pg, r, vals, box, order_no, fk, bl)
             if r is not None:
                 rows.append(r)
