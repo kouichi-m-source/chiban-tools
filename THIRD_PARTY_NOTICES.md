@@ -24,7 +24,7 @@ pillow / pypdfium2 / openpyxl / numpy / opencv-python-headless / onnxruntime / l
 | 名前 | 用途 |
 |---|---|
 | pywebview(`hensen/app/requirements.txt`) | HTMLを専用ウィンドウに表示する |
-| SheetJS(xlsx.js。`hensen/index.html` に埋め込み) | Excelの読み書き |
+| SheetJS(xlsx.js。`hensen/src/vendor/xlsx.full.min.js`。ビルドで `hensen/index.html` に埋め込み) | Excelの読み書き |
 
 ## インストーラー
 

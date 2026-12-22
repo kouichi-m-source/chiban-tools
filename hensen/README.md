@@ -64,11 +64,12 @@ GitHub の **Releases** から、地番ツールのインストーラー(`Chiban
 
 インストーラーは、リポジトリ直下の `installer/` で、転記表作成アプリと1本にまとめて作ります。Python を同梱し、pywebview で `app/hensen_app.py` を動かします(以前の exe 版はやめました)。
 
+- `index.html` は生成物です。直すときは `src/`(ひな形 `index.template.html`、`style.css`、`js/`、`vendor/` の SheetJS)を直し、`python tools/build.py` で作り直して、両方コミットします(PR では CI が一致を確認します)
 - `index.html` はブラウザで開いてもそのまま動きます(保存はダウンロードになり、「名前を付けて保存」は使えません)
 - `app/hensen_app.py`: pywebview で `index.html` を専用ウィンドウに表示する本体(上書き保存・名前を付けて保存・ダブルクリック起動)
 - `assets/`: アイコン(`hensen-app.ico` = アプリ)。`.chiban` ファイルのアイコンは `../shared/assets/chiban-file.ico`
 - サンプル: `../shared/sample/sample-dummy.xlsx` は架空の地番によるダミー転記表(「地番データ読み込み」で試せます)。`../shared/sample/sample-dummy.json` はその読込結果
-- 画面を変えたら、使い方の画像を作り直します: `python tools/make_help.py`(playwright と Pillow が必要)。サンプルの画面を撮り、`index.html` に埋め込みます
+- 画面を変えたら、使い方の画像を作り直します: `python tools/make_help.py`(playwright と Pillow が必要)。サンプルの画面を撮り、`src/js/12-help-images.js` と `index.html` を更新します
 
 ## ライセンス
 本アプリは MIT(`LICENSE`)。HTML に埋め込んだ SheetJS(Excel の読み書き)と、画面の表示に使う pywebview は、それぞれの配布元のライセンスに従います。一覧は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。

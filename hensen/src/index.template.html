@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>地番変遷図</title>
+<style>
+@@include style.css@@</style>
+<style id="pagestyle">@page{size:210mm 297mm;margin:0}</style>
+</head>
+<body>
+<div id="app">
+  <div id="menubar">
+    <div class="drop"><button class="mbtn" id="mFileBtn" aria-haspopup="true">ファイル</button>
+      <div class="dmenu" id="mFile" hidden>
+        <button id="miLoad">地番データ読み込み…</button>
+        <button id="miSave">保存</button>
+        <button id="miSaveAs" disabled title="アプリ版で使えます">名前を付けて保存…</button>
+        <hr>
+        <button id="miPrint">印刷/PDF出力</button>
+      </div></div>
+    <div class="drop"><button class="mbtn" id="mHelpBtn" aria-haspopup="true">ヘルプ</button>
+      <div class="dmenu" id="mHelp" hidden><button id="miHelp">使い方</button></div></div>
+    <span class="sp"></span>
+    <button id="btnHelp">使い方</button>
+  </div>
+  <div id="bar">
+    <button id="btnLoad">地番データ読み込み</button>
+    <button id="btnSave">保存</button>
+    <button id="btnText" title="図の上をクリックして、好きな文字を置きます">文字を追加</button>
+    <button class="pri" id="btnPrint">印刷/PDF出力</button>
+    <span id="msg" role="status" aria-live="polite"></span>
+    <span class="sp"></span>
+    <label class="zctl">表示 <button id="zdn" title="20%下げる">－</button><input type="number" id="zoomn" min="20" max="400" step="20" title="倍率(%)を直接入力"><span>%</span><button id="zup" title="20%上げる">＋</button><input type="range" id="zoom" min="20" max="400" step="5" style="width:110px"><span id="zoomv" hidden>100%</span></label>
+    <div class="drop"><button id="btnPaper" aria-haspopup="true">用紙 ▾</button>
+      <div class="dmenu" id="paperMenu" hidden>
+        <label>サイズ<select id="psize"><option value="a4">A4</option><option value="a3">A3</option></select></label>
+        <label>向き<select id="pori"><option value="p">縦</option><option value="l">横</option></select></label>
+        <label>拡大率<select id="scaleMode">
+          <option value="fit">幅に合わせる(自動で複数枚)</option>
+          <option value="pct">倍率を指定(自動で複数枚)</option>
+          <option value="one">1枚に収める</option>
+        </select></label>
+        <label id="pctBox">倍率<span><input type="number" id="pct" min="20" max="400" step="5"> %</span></label>
+        <label>余白<span><input type="number" id="margin" min="0" max="40" step="1"> mm</span></label>
+      </div></div>
+    <input type="file" id="file" accept=".chiban,.json,.xlsx,.xlsm,.xls" hidden>
+  </div>
+  <div id="wrap">
+    <div id="main"><div id="hint"></div><div id="pages"></div></div>
+    <button id="phandle" title="右の枠を閉じる"><span class="a">▶</span><span class="t">閉じる</span><span class="a">▶</span></button>
+    <div id="panel"><div id="pgrip" title="ドラッグで右枠の幅を変更(ダブルクリックで初期幅)"></div>
+      <div id="tabs">
+        <button data-t="set" class="on">表示設定</button>
+        <button data-t="data">データ</button>
+        <button data-t="grp">グループ</button>
+      </div>
+      <div id="tabbody"></div>
+    </div>
+  </div>
+</div>
+<dialog id="help">
+  <header><h2>使い方</h2><button id="helpClose">閉じる</button></header>
+  <div class="hwrap"><nav id="helpNav"></nav><article id="helpBody"></article></div>
+</dialog>
+<dialog id="rep"><h3 style="margin:0 0 8px">Excelの読み込み結果</h3><div id="repBody" style="max-height:60vh;overflow:auto;font-size:13px;line-height:1.6"></div><div class="tools" style="margin-top:10px;justify-content:flex-end"><button class="pri" id="repOk">閉じる</button></div></dialog>
+<dialog id="dlg">
+  <h3 id="dlgT" style="margin:0 0 8px"></h3>
+  <p class="note" id="dlgN"></p>
+  <textarea id="dlgTx" spellcheck="false"></textarea>
+  <div class="tools" style="margin-top:10px;justify-content:flex-end">
+    <label style="margin-right:auto"><input type="radio" name="dm" value="replace" checked> 置き換える</label>
+    <label style="margin-right:auto"><input type="radio" name="dm" value="append"> 末尾に追加</label>
+    <button id="dlgNo">キャンセル</button><button class="pri" id="dlgOk">取り込む</button>
+  </div>
+</dialog>
+
+<script>@@include vendor/xlsx.full.min.js@@</script>
+<script>
+@@include js/01-defaults.js@@@@include js/02-render-core.js@@@@include js/03-format.js@@@@include js/04-import-xlsx.js@@@@include js/05-groups.js@@@@include js/06-ui.js@@@@include js/07-file.js@@@@include js/08-tab-settings.js@@@@include js/09-tab-data.js@@@@include js/10-table-window.js@@@@include js/11-tab-groups.js@@@@include js/12-help-images.js@@@@include js/13-help.js@@@@include js/14-diagram-link.js@@@@include js/15-free-text.js@@</script>
+</body>
+</html>

@@ -57,6 +57,9 @@ jobs:
           Pop-Location
           if (-not (Test-Path smoke_out/a.json)) { throw "OCR engine produced no output" }
 
+      - name: Check that hensen/index.html matches its sources
+        run: python hensen/tools/build.py --check
+
       - name: Assemble app folder
         shell: pwsh
         run: |
