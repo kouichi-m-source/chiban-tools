@@ -27,6 +27,7 @@ def build() -> str:
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")      # Windows の既定の文字コードだと日本語を出せない
     html = build()
     if "--check" in sys.argv:
         if OUT.read_text(encoding="utf-8") != html:
