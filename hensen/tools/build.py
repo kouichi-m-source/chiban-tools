@@ -17,7 +17,7 @@ INCLUDE = re.compile(r"@@include ([\w./-]+)@@")
 
 def _part(m):
     text = (SRC / m.group(1)).read_text(encoding="utf-8-sig")
-    if re.search(r"</(script|style)\s*>", text, re.I) and m.group(1).startswith("vendor/"):
+    if m.group(1).endswith(".js") and re.search(r"</script", text, re.I):
         raise SystemExit(f"{m.group(1)} に閉じタグがあるため、埋め込めません")
     return text
 
