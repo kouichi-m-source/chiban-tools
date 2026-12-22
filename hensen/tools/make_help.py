@@ -1,18 +1,21 @@
-"""使い方のスクショを作り直して、index.html に埋め込む。
+"""使い方のスクショを作り直して、src/js/12-help-images.js と index.html に埋め込む。
 
-    python tools/make_help.py            # index.html を更新
+    python tools/make_help.py            # 画像部分と index.html を更新
     python tools/make_help.py --png DIR  # 画像を DIR にも書き出す(確認用)
 
 撮るのは架空データ(sample-dummy.xlsx)だけです。実データを開いた画面は埋め込まないでください。
 必要: playwright(chromium)、Pillow
 """
-import base64, io, re, sys
+import base64, io, sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from playwright.sync_api import sync_playwright
 
+import build
+
 ROOT = Path(__file__).resolve().parent.parent
 HTML = ROOT / "index.html"
+HELP_JS = ROOT / "src" / "js" / "12-help-images.js"
 SAMPLE = ROOT.parent / "shared" / "sample" / "sample-dummy.xlsx"          # 架空データ。差し替えないこと
 RED = (192, 57, 43)
 images = {}
@@ -240,13 +243,10 @@ def main():
             raise SystemExit("画面のエラー: " + "; ".join(errors))
 
     body = ",\n".join(f" {k}:[{w},'{d}']" for k, (w, d) in images.items())
-    src = HTML.read_text(encoding="utf-8")
     block = ("/* HELP_IMG begin (tools/make_help.py が作る。手で書き換えない) */\n"
              f"const HELP_IMG={{\n{body}\n}};\n/* HELP_IMG end */")
-    new, count = re.subn(r"/\* HELP_IMG begin.*?/\* HELP_IMG end \*/", lambda m: block, src, flags=re.S)
-    if count != 1:
-        raise SystemExit("index.html に HELP_IMG の目印がありません")
-    HTML.write_text(new, encoding="utf-8", newline="")
+    HELP_JS.write_text(block + "\n", encoding="utf-8", newline="\n")
+    build.main()                                   # index.html を作り直す
     print(f"{len(images)} 枚 / {sum(len(d) for _, d in images.values()) // 1024} KB")
 
 
