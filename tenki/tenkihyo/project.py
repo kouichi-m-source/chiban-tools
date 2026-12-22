@@ -134,6 +134,7 @@ class Project:
         """編集中のデータを捨てて空にする(辞書には触れない)。"""
         self.pages, self.parcels, self.spots, self.notes, self.deleted = [], {}, [], [], []
         self.addresses = {}
+        self._extra = {}                  # 前のファイルの変遷図などを、次の書類に持ち込まない
         for sub in ("pages", "cache"):
             shutil.rmtree(self.work / sub, ignore_errors=True)
         try:
@@ -192,16 +193,34 @@ class Project:
             pass
         return None
 
-    def save_file(self, path) -> Path:
+    def _is_open_file(self, path) -> bool:
+        """path が、いま開いている保存ファイルそのものか。"""
+        if not self.file:
+            return False
+        try:
+            return os.path.samefile(path, self.file)
+        except OSError:
+            return os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(self.file))
+
+    def has_other_diagram(self, path) -> bool:
+        """保存先が「開いているのとは別のファイル」で、変遷図が入っているか(保存の前の確認用)。"""
+        b = self._read_bundle(path)
+        return not self._is_open_file(path) and b is not None and "hensen" in b
+
+    def save_file(self, path, keep_target_diagram: bool = True) -> Path:
         """いまの作業を `.chiban`(zip: bundle.json + pages/画像)に保存する。
-        変遷図アプリが書いた部分(hensen など)は、保存の直前にディスクから読み直して、そのまま持ち越す。"""
+        変遷図アプリが書いた部分(hensen など)は、保存の直前にディスクから読み直して、そのまま持ち越す。
+        keep_target_diagram: 別のファイルに上書きするとき、保存先の変遷図を残す(False なら開いているファイル側を使う)。"""
         path = Path(path)
+        if path.exists() and self._read_bundle(path) is None:
+            raise ValueError("保存先のファイルが読めないため、上書きを止めました。別の名前で保存してください。")
+        use_target = self._is_open_file(path) or (keep_target_diagram and self.has_other_diagram(path))
         self.save()
         d = json.loads((self.work / "project.json").read_text(encoding="utf-8"))
         for pg in d["pages"]:
             pg["image"] = "pages/" + Path(pg["image"]).name
         extra = dict(self._extra)
-        for cand in (path, self.file):                    # 最新のディスクの内容を優先
+        for cand in (path if use_target else None, self.file):     # 最新のディスクの内容を優先
             if cand and Path(cand).exists():
                 b = self._read_bundle(cand)
                 if b is not None:

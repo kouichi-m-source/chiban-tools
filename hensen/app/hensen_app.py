@@ -137,6 +137,11 @@ class Api:
             if len(text.encode('utf-8')) > MAX_BYTES:
                 return {'ok': False, 'error': 'データが大きすぎます'}
             target = path if (path and self._allowed and os.path.abspath(path) == os.path.abspath(self._allowed)) else ''
+            # 元ファイルが消えていると、画像と転記表の作業データを持ち越せない
+            lost = bool(self._src) and not os.path.isfile(self._src)
+            if target and lost:
+                return {'ok': False, 'error': '元のファイルが見つからないため、上書きを止めました。元の場所にファイルを戻してください。'
+                                              '戻せないときは「名前を付けて保存」を使ってください。'}
             if not target:
                 import webview
                 nm = name if name.lower().endswith(EXTS) else name + '.chiban'
@@ -146,6 +151,9 @@ class Api:
             p = Path(target)
             if p.suffix.lower() not in EXTS:
                 p = p.with_suffix('.chiban')
+            if lost and not self._window.create_confirmation_dialog(
+                    '保存の確認', '元のファイルが見つかりません。\n画像と転記表の作業データは入りませんが、保存しますか?'):
+                return {'ok': False}
             self._write_chiban(p, text)
             self._allowed = self._src = str(p)
             return {'ok': True, 'name': p.name, 'path': str(p)}

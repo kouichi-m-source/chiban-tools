@@ -303,8 +303,16 @@ class App(tk.Tk):
 
     def _save_to(self, f) -> bool:
         self._flush_address()
+        keep = True
+        if self.pj.has_other_diagram(f):
+            keep = messagebox.askyesnocancel("保存", "保存先のファイルには、地番変遷図が入っています。残しますか?\n\n"
+                                             "はい: 保存先の図を残す\n"
+                                             "いいえ: いま開いているファイルの図を使う(図がなければ、保存先の図は消えます)\n"
+                                             "キャンセル: 保存しない")
+            if keep is None:
+                return False
         try:
-            self.pj.save_file(f)
+            self.pj.save_file(f, keep_target_diagram=keep)
         except Exception as e:
             log_exc()
             messagebox.showerror("保存できませんでした", f"{e}\n\n詳細: {LOG}")
